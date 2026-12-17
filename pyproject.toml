@@ -39,11 +39,11 @@ dependencies = [
     # vault crypto
     "cryptography>=43.0",
     # observability
-    "opentelemetry-sdk>=1.28",
-    "opentelemetry-exporter-otlp>=1.28",
-    "opentelemetry-instrumentation-fastapi>=0.49b0",
-    "opentelemetry-instrumentation-sqlalchemy>=0.49b0",
-    "opentelemetry-instrumentation-redis>=0.49b0",
+    "opentelemetry-sdk>=1.28,<1.46",
+    "opentelemetry-exporter-otlp>=1.28,<1.46",
+    "opentelemetry-instrumentation-fastapi>=0.49b0,<0.67",
+    "opentelemetry-instrumentation-sqlalchemy>=0.49b0,<0.67",
+    "opentelemetry-instrumentation-redis>=0.49b0,<0.67",
     "prometheus-client>=0.21",
     "python-json-logger>=2.0",
 ]

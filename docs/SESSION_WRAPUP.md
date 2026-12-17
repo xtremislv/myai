@@ -1,5 +1,9 @@
 # Session wrap-up: state of the platform on 2026-11-17
 
+> **2026-12-17: the server lost its disk and was rebuilt from scratch on branch `server-recovery`.** All data and
+> secrets are new; the public tunnel is off until its credentials are restored. Read `docs/RECOVERY_2026-12-17.md`
+> first: where it disagrees with the rest of this file, it is right.
+
 Read this first in the next session. It is the short, current picture. `docs/HANDOFF.md` has the detailed
 history of each change, `CLAUDE.md` the coding conventions, `docs/SERVER_SETUP.md` the setup steps.
 `ARCHITECTURE.md` and `docs/PROGRESS_AND_ROADMAP.md` are older (they assume Docker); where they disagree with

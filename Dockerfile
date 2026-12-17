@@ -11,9 +11,9 @@ RUN pip install --no-cache-dir \
     "langgraph>=1.0" "langgraph-checkpoint-postgres>=2.0" "langchain-core>=0.3" "openai>=1.54" "anthropic>=2.8" "h2>=4" \
     "sqlalchemy>=2.0" "alembic>=1.13" "psycopg[binary,pool]>=3.2" "redis>=5.2" "minio>=7.2" "pypdf>=5.0" "python-docx>=1.1" "openpyxl>=3.1" "jinja2>=3.1" "cryptography>=43.0" \
     "playwright>=1.48" "beautifulsoup4>=4.12" "lxml>=5.0" \
-    "opentelemetry-sdk>=1.28" "opentelemetry-exporter-otlp>=1.28" \
-    "opentelemetry-instrumentation-fastapi>=0.49b0" "opentelemetry-instrumentation-sqlalchemy>=0.49b0" \
-    "opentelemetry-instrumentation-redis>=0.49b0" "prometheus-client>=0.21" "python-json-logger>=2.0"
+    "opentelemetry-sdk>=1.28,<1.46" "opentelemetry-exporter-otlp>=1.28,<1.46" \
+    "opentelemetry-instrumentation-fastapi>=0.49b0,<0.67" "opentelemetry-instrumentation-sqlalchemy>=0.49b0,<0.67" \
+    "opentelemetry-instrumentation-redis>=0.49b0,<0.67" "prometheus-client>=0.21" "python-json-logger>=2.0"
 
 # Chromium for the agents' browser, in a shared path the non-root user can read.
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
