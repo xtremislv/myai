@@ -1,4 +1,6 @@
-# Server recovery, 2026-12-17
+# Server recovery log
+
+Started 2026-12-17. Live stats: `docs/recovery/STATUS.md` (`scripts/recovery_status.sh --push` refreshes it).
 
 The E2E server running tw-ai.in broke and its disk was lost: code checkout, `.env`, Postgres, MinIO, the
 vault, logs, Cloudflare tunnel credentials, the proxy SSH key and the Android signing key were all gone. There
@@ -39,7 +41,28 @@ old `VAULT_MASTER_KEY` is gone, so even a found backup can't be decrypted withou
 1. Vault secrets on the Credentials page: `mail/notify` first (alerts, welcomes), then optional
    `whatsapp/cloud`, `push/fcm`, `youtube/api`, `search/tavily` or `search/serper`, `oauth/google`,
    `oauth/microsoft`.
-2. Proxy VPS for agents' web traffic: `PROXY_SSH`, `PROXY_SSH_PORT`, key at `/root/.ssh/proxy_vps`.
-3. Android signing key `~/.config/twai-android/release.jks`. Without the old one, installed apps refuse updates.
-4. `BACKUP_DEST` (an rclone crypt remote), and a copy of `.env` kept off the server.
-5. Prepaid credit: `.venv/bin/python -m scripts.llm_credit set <USD>`.
+2. **WhatsApp:** see the WhatsApp section below.
+3. Proxy VPS for agents' web traffic: `PROXY_SSH`, `PROXY_SSH_PORT`, key at `/root/.ssh/proxy_vps`.
+4. Android signing key `~/.config/twai-android/release.jks`. Without the old one, installed apps refuse updates.
+5. `BACKUP_DEST` (an rclone crypt remote), and a copy of `.env` kept off the server.
+6. Prepaid credit: `.venv/bin/python -m scripts.llm_credit set <USD>`.
+
+## WhatsApp (checked 2026-12-17)
+Not working yet. The webhook `https://tw-ai.in/v1/whatsapp/webhook` is reachable but answers 503 "WhatsApp is
+not set up on this server": the vault secret `whatsapp/cloud` was lost with the old vault, and `whatsapp_links`
+is empty (every number must be linked again). Meta's side (app, number, `twai_notification` template, webhook
+URL) should still exist. Needed from the owner: permanent system-user token, phone number ID, app secret, bot
+number. Then: save the secret with a new verify token, re-verify the webhook in Meta (and check the **messages**
+field is subscribed), link the admin's number first (approval buttons go to linked admins only).
+
+## Timeline (2026-12-17, IST)
+- 19:34 Repo cloned; server found empty (no Docker, no data, no backups, no GPU).
+- 19:35-19:45 First tried `main` in Docker: wrong branch, and MinIO images can't be pulled. Removed (no data).
+- 19:50 Switched to `claude-api-migration` (newest; contains every branch). `scripts/install_server.sh` ran;
+  MinIO built from source.
+- 20:05 New `.env`, database created and migrated (0014). Gateway and scheduler crashed: OpenTelemetry 1.46.
+  Pinned below 1.46; everything up.
+- 20:15 Anthropic key added and checked; `/readyz` ready. Departments seeded. Tests 896 passed, 13 skipped.
+- 20:13-20:20 Cloudflare tunnel restored from a dashboard token; tw-ai.in and grafana.tw-ai.in answer 200.
+- 20:30 Admin account created; sign-in checked.
+- 20:40 WhatsApp checked: needs the Meta credentials (above).

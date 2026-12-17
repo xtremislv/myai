@@ -23,7 +23,7 @@ fast-forward as long as nothing new lands on `server-native-setup` first.
 | `server-native-setup` | `main` @ 6ee1b2e | The platform as deployed on the server (tw-ai.in) | Live on the server |
 | `android-app` | `server-native-setup` @ 83e5e06 (merged) | Android app + device sign-in and push APIs | Live on the server since 2026-11-10 |
 | `claude-api-migration` | `android-app` @ cefbdbc | Claude as the model (`LLM_PROVIDER=anthropic`), install/migrate scripts for an 8 vCPU / 16 GB no-GPU Ubuntu server | Live on the Claude server since 2026-11-17 |
-| `server-recovery` | `claude-api-migration` @ 4a767dc | Rebuild after the server lost its disk: `docs/RECOVERY_2026-12-17.md` | Live checkout since 2026-12-17 |
+| `server-recovery` | `claude-api-migration` @ 4a767dc | Rebuild after the server lost its disk: `docs/recovery/LOG.md` | Live checkout since 2026-12-17 |
 | `whatsapp-bot` | `claude-api-migration` @ cdcd0e6 | The assistant on WhatsApp (Cloud API): `docs/WHATSAPP.md` | New 2026-11-17 |
 
 ## `whatsapp-bot` (2026-11-17): what changed
