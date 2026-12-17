@@ -1,8 +1,8 @@
 # Session wrap-up: state of the platform on 2026-11-17
 
 > **2026-12-17: the server lost its disk and was rebuilt from scratch on branch `server-recovery`.** All data and
-> secrets are new; the tunnel is back (tw-ai.in live again, 2026-12-17). Read `docs/recovery/LOG.md`
-> first: where it disagrees with the rest of this file, it is right.
+> secrets are new; the tunnel is back (tw-ai.in live again, 2026-12-17). Read `docs/recovery/HANDOVER.md`
+> first (next steps, WhatsApp plan), then `docs/recovery/LOG.md`: where it disagrees with the rest of this file, it is right.
 
 Read this first in the next session. It is the short, current picture. `docs/HANDOFF.md` has the detailed
 history of each change, `CLAUDE.md` the coding conventions, `docs/SERVER_SETUP.md` the setup steps.
