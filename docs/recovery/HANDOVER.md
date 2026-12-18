@@ -74,7 +74,7 @@ the vault secret `whatsapp/cloud` is missing and `whatsapp_links` is empty. Meta
 5. Backups: `BACKUP_DEST` (rclone crypt remote). Until then nightly backups stay on this server. Also ask the
    owner to keep a copy of `.env` off the server: losing it is why the old data can't be read.
 6. Prepaid credit tracking: `.venv/bin/python -m scripts.llm_credit set <USD from the Console>`.
-7. Optional vault secrets: `push/fcm`, `youtube/api`, `search/tavily` or `search/serper`, `oauth/google`,
+7. Optional vault secrets: `push/fcm`, `youtube/api`, `search/tavily` or `search/serper` (`oauth/google` done 2026-12-18),
    `oauth/microsoft`.
 8. Optional cleanup: Docker was installed during the first wrong attempt and is unused (no containers or
    volumes). `docker-compose.yml` still names a MinIO image that can no longer be pulled.
