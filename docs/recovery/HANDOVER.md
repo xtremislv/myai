@@ -13,7 +13,17 @@ Read this first after the 2026-12-17 rebuild. Then `docs/recovery/LOG.md` (what 
 - **All data is new.** Old users, chats, files, reminders, scouts and vault secrets are lost for good (no
   backup existed, and the old `VAULT_MASTER_KEY` is gone). Only the `admin` account exists. The owner has
   its password and recovery code. Never write them anywhere.
-- Tests: 896 passed, 13 skipped. Lint clean.
+- Tests: 899 passed, 13 skipped. Lint clean. GitHub CI green again since 2026-12-18 (tests no longer touch the
+  real database).
+- Scouts: TechWiser Instagram runs every 40 min; a round with no YouTube key or no video lookups left is skipped.
+
+## Start here next session (left by the owner on 2026-12-18 evening)
+1. **Rotate keys** (owner): the YouTube key (it was in the logs), plus the GitHub token, Anthropic key and tunnel
+   token pasted in chat on 2026-12-17. Update `.env` / the credential and tunnel files, restart, check.
+2. **WhatsApp**: link the admin's number, then check the `twai_notification` template (section below).
+3. **Scouts** (offered, not yet asked for): the same product under a store-prefixed name ("Geeklane FlexiKettle" vs
+   "FlexiKettle") is judged twice and costs a video lookup; `key_of`/`_seen` could ignore store names.
+4. The rest of "Other open items" below (team accounts, proxy VPS, credit, backups last).
 
 ## Secrets on this server (never print, commit or send them)
 | What | Where |
