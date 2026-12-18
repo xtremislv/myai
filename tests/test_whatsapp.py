@@ -16,7 +16,6 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.db.session import Base, User, WhatsAppLink
-from app.vault.aesgcm_vault import AESGCMVault
 from app.whatsapp import bot, cloud, links
 from app.whatsapp import format as fmt
 
@@ -34,6 +33,11 @@ def db(monkeypatch):
     factory = sessionmaker(bind=engine, expire_on_commit=False, future=True)
     from app.departments.registry import seed_departments
 
+    for key, value in CFG.items():  # the bot's settings, as the server's .env would hold them
+        monkeypatch.setenv(f"WHATSAPP_{key.upper()}", value)
+    from app import config
+
+    config.get_settings.cache_clear()
     with factory() as s:  # the real permissions, for tools' ACL checks
         seed_departments(s)
         s.commit()
@@ -61,7 +65,6 @@ def db(monkeypatch):
         s.add(User(id="u1", username="lovy", password_hash="x", roles=["researcher"]))
         s.add(User(id="adm", username="admin", password_hash="x", roles=["admin"]))
         s.commit()
-        AESGCMVault(s).put(cloud.SECRET, json.dumps(CFG))
     return factory
 
 

@@ -17,6 +17,7 @@ import time
 
 from app import scout
 from app.db.session import SessionLocal
+from app.observability import quiet_http_clients
 from app.reminders import delivery, digest, service
 from app.storage import deptfiles, userfiles
 from app.whatsapp import links as whatsapp_links
@@ -89,9 +90,7 @@ def main() -> None:
     parser.add_argument("--once", action="store_true")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    # httpx logs every request URL at INFO, and the YouTube API carries its key in the URL: keep them out.
-    for name in ("httpx", "httpx2"):
-        logging.getLogger(name).setLevel(logging.WARNING)
+    quiet_http_clients()  # request URLs can carry API keys (YouTube's ?key=)
 
     if args.once:
         for name, fn in (("reminders", reminders), ("digests", digests), ("welcomes", welcomes),

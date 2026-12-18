@@ -1,4 +1,4 @@
-"""YouTube through the official YouTube Data API v3 (key: vault secret ``youtube/api``).
+"""YouTube through the official YouTube Data API v3 (key: ``YOUTUBE_API_KEY`` in .env).
 
 Three things agents need: find videos (with links, views, dates), report on a channel (the company's
 own channels, TechWiser and GadgetWiser, by default; or any other), and look closely at videos

@@ -373,12 +373,12 @@ button is greyed out. Tokens are refreshed automatically and kept in the vault w
    scope `https://mail.google.com/`. Then **Publish app**: while in "Testing", Google's refresh tokens die after
    7 days. Unverified apps work for up to 100 people, who see a "Google hasn't verified this app" screen
    (Advanced > continue). Verification removes it but takes weeks.
-3. *Credentials* > Create OAuth client ID > **Desktop app**. Save the secret
-   `oauth/google` = `{"client_id": "...apps.googleusercontent.com", "client_secret": "..."}`.
+3. *Credentials* > Create OAuth client ID > **Desktop app**. Put it in `.env` (not the Credentials page, owner
+   2026-12-18) and restart: `GOOGLE_OAUTH_CLIENT_ID=...apps.googleusercontent.com`, `GOOGLE_OAUTH_CLIENT_SECRET=...`.
    Sign-in ends on `http://127.0.0.1:8765/...`, a page that doesn't load; the person pastes that address back
    into the app. This works although the quick-tunnel address changes. With a stable domain, use a **Web
-   application** client instead, register `https://<domain>/v1/me/mailbox/oauth/google/callback`, and add
-   `"redirect_uri": "<that address>"` to the secret: the sign-in then finishes by itself.
+   application** client instead, register `https://<domain>/v1/me/mailbox/oauth/google/callback`, and set
+   `GOOGLE_OAUTH_REDIRECT_URI=<that address>`: the sign-in then finishes by itself.
 
 **Microsoft** (Outlook.com, Hotmail, Live, Microsoft 365):
 1. portal.azure.com > *Microsoft Entra ID* > *App registrations* > New registration. Supported accounts:
@@ -386,7 +386,8 @@ button is greyed out. Tokens are refreshed automatically and kept in the vault w
 2. *Authentication* > Advanced settings > **Allow public client flows: Yes** (device-code sign-in).
 3. *API permissions* > Add > *APIs my organization uses* > **Office 365 Exchange Online** > Delegated:
    `IMAP.AccessAsUser.All`, `SMTP.Send` (plus Microsoft Graph `offline_access`, `openid`, `email`).
-4. Save the secret `oauth/microsoft` = `{"client_id": "<Application (client) ID>", "tenant": "common"}`.
+4. In `.env`: `MICROSOFT_OAUTH_CLIENT_ID=<Application (client) ID>` (and `MICROSOFT_OAUTH_TENANT`, default
+   `common`), then restart.
    People open microsoft.com/devicelogin and type the code the app shows. Work/school tenants may need their
    admin to allow the app (and SMTP AUTH for the mailbox) before sending works.
 
@@ -406,8 +407,8 @@ For good web search, add a Tavily or Serper API key on the admin Credentials pag
 `search/serper`. Without one, search falls back to Bing, which gives weaker results to servers.
 
 
-For YouTube (channel stats, video search, comments), add a YouTube Data API v3 key on the Credentials page as
-`youtube/api` (Google Cloud console: enable "YouTube Data API v3", create an API key, restrict it to that API).
+For YouTube (channel stats, video search, comments), set `YOUTUBE_API_KEY` in `.env` and restart (not the
+Credentials page, owner 2026-12-18; Google Cloud console: enable "YouTube Data API v3", create an API key, restrict it to that API).
 The company's own channels are `YOUTUBE_OWN_CHANNELS` in `.env` (`<channel id>=<name>,...`). Without a key the
 agents read YouTube's search page instead (titles and views, links via `scrape_page`).
 

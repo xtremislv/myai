@@ -11,6 +11,11 @@ os.environ.setdefault("VAULT_MASTER_KEY", base64.b64encode(b"t" * 32).decode())
 os.environ["LLM_PROVIDER"] = "vllm"
 os.environ["ANTHROPIC_API_KEY"] = ""
 os.environ["LLM_USAGE_LOG"] = ""
+# The service credentials in the server's .env (YouTube, WhatsApp, Google/Microsoft sign-in) never reach a test.
+for _name in ("YOUTUBE_API_KEY", "WHATSAPP_TOKEN", "WHATSAPP_PHONE_ID", "WHATSAPP_APP_SECRET", "WHATSAPP_VERIFY_TOKEN",
+              "WHATSAPP_DISPLAY_NUMBER", "WHATSAPP_TEMPLATE", "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET",
+              "GOOGLE_OAUTH_REDIRECT_URI", "MICROSOFT_OAUTH_CLIENT_ID"):
+    os.environ[_name] = ""
 
 import pytest  # noqa: E402
 

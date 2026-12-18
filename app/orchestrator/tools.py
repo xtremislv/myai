@@ -24,6 +24,7 @@ from typing import Any, Callable
 
 from app.acl.engine import ACLEngine
 from app.acl.models import Action, Resource, Subject
+from app.config import get_settings
 from app.db.session import SessionLocal
 from app.departments.packs import (
     BROWSE_TOOLS,
@@ -1750,16 +1751,11 @@ def github_search(
 
 # ---- YouTube (app/browsing/youtube.py, YouTube Data API v3) ----
 def _youtube_key() -> str | None:
-    """The YouTube Data API key (vault secret youtube/api). Read by the tool, never shown to the model."""
-    try:
-        with SessionLocal() as session:
-            return (AESGCMVault(session).get("youtube/api") or "").strip() or None
-    except Exception as e:  # noqa: BLE001
-        logger.info("youtube key unavailable: %s", type(e).__name__)
-        return None
+    """The YouTube Data API key (YOUTUBE_API_KEY in .env). Read by the tool, never shown to the model."""
+    return get_settings().youtube_api_key.strip() or None
 
 
-NO_YOUTUBE_KEY = ("ERROR: YouTube isn't connected (no youtube/api key on the Credentials page). Use "
+NO_YOUTUBE_KEY = ("ERROR: YouTube isn't connected (no YOUTUBE_API_KEY in the server's .env). Use "
                   "scrape_page on https://www.youtube.com/results?search_query=... with what=links instead.")
 
 

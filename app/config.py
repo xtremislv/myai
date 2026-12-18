@@ -94,7 +94,7 @@ class Settings(BaseSettings):
     # internal services never use it. The network guard still applies (see netguard).
     outbound_proxy: str = ""
     # The company's own YouTube channels (id=name, comma-separated), which agents know as "ours"
-    # (app/browsing/youtube.py). The API key is the vault secret youtube/api.
+    # (app/browsing/youtube.py). The API key is YOUTUBE_API_KEY below.
     youtube_own_channels: str = "UCdp6GUwjKscp5ST4M4WgIpw=TechWiser,UCakfrdHa0lItW8e5qpZd5lA=GadgetWiser"
     # Brand stores for gadget research (app/browsing/stores.py), "name=https://store,..."; a "web:" prefix
     # searches that store through a site-limited web search. Empty = the built-in list.
@@ -122,6 +122,24 @@ class Settings(BaseSettings):
     # --- Vault (envelope encryption) ---
     # 32 raw bytes, base64-encoded. Generate: python -c "import os,base64;print(base64.b64encode(os.urandom(32)).decode())"
     vault_master_key: str = Field(default="")
+
+    # --- service credentials (owner, 2026-12-18) ---
+    # Kept in .env only, never in the vault: the Credentials page doesn't show them, so no one can change or
+    # delete them there by mistake. Changing one means editing .env and restarting the services.
+    youtube_api_key: str = ""
+    whatsapp_token: str = ""            # Meta system-user token (never expires)
+    whatsapp_phone_id: str = ""
+    whatsapp_app_secret: str = ""       # checks the webhook's signature
+    whatsapp_verify_token: str = ""     # entered in Meta's webhook settings
+    whatsapp_display_number: str = ""
+    whatsapp_template: str = ""
+    whatsapp_template_lang: str = "en"
+    whatsapp_api_version: str = ""
+    google_oauth_client_id: str = ""
+    google_oauth_client_secret: str = ""
+    google_oauth_redirect_uri: str = ""
+    microsoft_oauth_client_id: str = ""
+    microsoft_oauth_tenant: str = "common"
 
     # --- Observability ---
     otel_exporter_otlp_endpoint: str = "http://otel-collector:4317"

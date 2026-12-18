@@ -493,3 +493,12 @@ def test_run_vllm_splits_extra_flags_and_stays_on_localhost(tmp_path):
 def test_run_vllm_refuses_to_log_prompts(tmp_path):
     result = _run_vllm(tmp_path, "--dtype half --enable-log-requests")
     assert result.returncode != 0 and result.stdout == ""
+
+
+def test_request_urls_with_api_keys_stay_out_of_the_logs():
+    import logging
+
+    from app.observability import QUIET_LOGGERS, setup_logging
+
+    setup_logging()
+    assert all(not logging.getLogger(name).isEnabledFor(logging.INFO) for name in QUIET_LOGGERS)

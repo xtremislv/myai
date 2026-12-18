@@ -73,15 +73,20 @@ the public.
    `twai_notification`, language English, body:
    `You have a new update from TW-ai: {{1}}. Reply here to see it.` (sample: `Reminder: Call the courier`).
    Wait for approval. Without it, nothing is sent outside the 24-hour window.
-7. **In TW-ai, Credentials page**, add `whatsapp/cloud` with this JSON (one line is fine):
-   ```json
-   {"token": "<permanent token>", "phone_id": "<phone number id>", "app_secret": "<app secret>",
-    "verify_token": "<any long random string>", "display_number": "<bot number with country code, e.g. 9198xxxxxxxx>",
-    "template": "twai_notification", "template_lang": "en"}
+7. **On the server, in `/root/myai/.env`** (owner, 2026-12-18: not the Credentials page, so no one changes them
+   there by mistake), then restart (`scripts/start_native.sh`):
+   ```bash
+   WHATSAPP_TOKEN=<permanent token>
+   WHATSAPP_PHONE_ID=<phone number id>
+   WHATSAPP_APP_SECRET=<app secret>
+   WHATSAPP_VERIFY_TOKEN=<any long random string>
+   WHATSAPP_DISPLAY_NUMBER=<bot number with country code, e.g. 9198xxxxxxxx>
+   WHATSAPP_TEMPLATE=twai_notification
+   WHATSAPP_TEMPLATE_LANG=en
    ```
 8. **Webhook** (developers.facebook.com > the app > WhatsApp > Configuration, or Use cases > Customize >
    Configuration for an app made with "Connect with customers through WhatsApp"; Webhook > Edit): callback URL
-   `https://tw-ai.in/v1/whatsapp/webhook`, verify token = the `verify_token` above > Verify and save. Then under
+   `https://tw-ai.in/v1/whatsapp/webhook`, verify token = `WHATSAPP_VERIFY_TOKEN` above > Verify and save. Then under
    **Webhook fields** subscribe to **messages** (easy to miss: without it nothing arrives).
 9. Link your number in TW-ai (Settings > WhatsApp) and send "hi".
 
@@ -89,7 +94,7 @@ Until the business is verified, Meta limits how many people the number may messa
 
 ## Server side
 
-- Settings: vault `whatsapp/cloud` (above); `PUBLIC_APP_URL` in `.env` (the result page links).
+- Settings: `WHATSAPP_*` in `.env` (above; `app/whatsapp/cloud.config`); `PUBLIC_APP_URL` (the result page links).
 - Table `whatsapp_links` (migration 0014): number, link code (hash), 24-hour window, conversation version,
   notifications on/off, result page (encrypted) and its token hash.
 - The webhook answers at once and checks Meta's signature on every call (Meta retries anything slow, which would

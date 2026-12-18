@@ -5,11 +5,11 @@ app passwords (Workspace policy, Advanced Protection). With OAuth the person sig
 or Microsoft's own page; we keep only a refresh token, encrypted in the vault next to the mailbox
 settings, and log in to IMAP/SMTP with XOAUTH2.
 
-The company registers one app with each provider and stores its client in the vault (admin,
-Credentials page):
+The company registers one app with each provider; its client is in the server's .env (owner, 2026-12-18:
+not the vault, so it isn't on the Credentials page; restart after changing it):
 
-  oauth/google     {"client_id": "...", "client_secret": "...", "redirect_uri": "(optional)"}
-  oauth/microsoft  {"client_id": "...", "tenant": "common"}
+  GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET, GOOGLE_OAUTH_REDIRECT_URI (optional)
+  MICROSOFT_OAUTH_CLIENT_ID, MICROSOFT_OAUTH_TENANT (default "common")
 
 Google: a "Desktop app" OAuth client. Its sign-in ends on http://127.0.0.1 (the person's own
 machine, where nothing answers), so the person pastes that address back into the app: this
@@ -38,6 +38,7 @@ from dataclasses import dataclass
 
 import httpx
 
+from app.config import get_settings
 from app.db.session import SessionLocal
 from app.mail import providers
 from app.vault.aesgcm_vault import AESGCMVault
@@ -79,15 +80,16 @@ class OAuthError(Exception):
 
 # ---- the company's app registration ----
 def client(provider: OAuthProvider) -> dict | None:
-    with SessionLocal() as session:
-        raw = AESGCMVault(session).get(f"oauth/{provider.name}")
-    if not raw:
+    """The company's app registration with this provider, from .env (<PROVIDER>_OAUTH_CLIENT_ID etc.)."""
+    st = get_settings()
+    if provider.name == "google":
+        data = {"client_id": st.google_oauth_client_id.strip(), "client_secret": st.google_oauth_client_secret.strip(),
+                "redirect_uri": st.google_oauth_redirect_uri.strip()}
+    elif provider.name == "microsoft":
+        data = {"client_id": st.microsoft_oauth_client_id.strip(), "tenant": st.microsoft_oauth_tenant.strip() or "common"}
+    else:
         return None
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError:
-        return None
-    return data if data.get("client_id") else None
+    return {k: v for k, v in data.items() if v} if data["client_id"] else None
 
 
 def configured() -> dict[str, bool]:
@@ -183,8 +185,8 @@ def _need(provider: OAuthProvider) -> dict:
     cfg = client(provider)
     if cfg is None:
         raise OAuthError(
-            f"Sign-in with {provider.label} isn't set up on this server yet: an admin must add the "
-            f"vault secret 'oauth/{provider.name}' (see docs/SERVER_SETUP.md, 'Mail sign-in')."
+            f"Sign-in with {provider.label} isn't set up on this server yet: it needs "
+            f"{provider.name.upper()}_OAUTH_CLIENT_ID in the server's .env (see docs/SERVER_SETUP.md, 'Mail sign-in')."
         )
     return cfg
 

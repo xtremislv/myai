@@ -99,7 +99,18 @@ class RedactQueryFilter(logging.Filter):
         return True
 
 
+# HTTP clients log every request URL at INFO, and some APIs carry their key in it (YouTube's ?key=):
+# those lines would land in the log files and Loki.
+QUIET_LOGGERS = ("httpx", "httpx2", "httpcore")
+
+
+def quiet_http_clients() -> None:
+    for name in QUIET_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
 def setup_logging() -> None:
+    quiet_http_clients()
     access = logging.getLogger("uvicorn.access")
     if not any(isinstance(f, RedactQueryFilter) for f in access.filters):
         access.addFilter(RedactQueryFilter())

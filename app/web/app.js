@@ -2372,7 +2372,7 @@ async function credentialsView(refresh) {
   return h("div", null,
     heading("Credentials", "API keys and passwords the platform's tools use, such as a payment gateway or email provider.", { eyebrow: ["Administration", "Credentials"] }),
     h("div", { class: "notice info" }, "Values are encrypted in the vault and are never shown again, not even here. "
-      + "To change one, replace it."),
+      + "To change one, replace it. WhatsApp, Google sign-in and YouTube are set up on the server itself, so they aren't listed here."),
     h("div", { class: "admin-grid" },
       h("div", { class: "card" },
         h("h2", null, `Stored (${names.length})`),
@@ -2557,7 +2557,7 @@ async function whatsappCard() {
     + "in the app. WhatsApp messages pass through Meta's servers.");
   if (!info.configured) {
     fill(card, h("h2", null, "WhatsApp"), intro,
-      h("div", { class: "notice info" }, "Not set up on this server yet: ask your administrator (Credentials page)."));
+      h("div", { class: "notice info" }, "Not set up on this server yet: ask your administrator."));
     return card;
   }
   const act = (fn) => async () => { error.clear(); try { await fn(); await redraw(); } catch (err) { error.fail(err); } };
@@ -3093,7 +3093,7 @@ async function signInBlock(box, address, done, which = "personal") {
   const error = errorBox();
   const step = h("div");
   const ready = box.sign_in || {};
-  const notSetUp = "Not set up on this server yet: ask your administrator to add it (Credentials page).";
+  const notSetUp = "Not set up on this server yet: ask your administrator.";
   let polling = null;
   const stop = () => { if (polling) clearTimeout(polling); polling = null; };
 

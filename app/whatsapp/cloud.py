@@ -1,15 +1,16 @@
 """Meta's WhatsApp Cloud API: settings, webhook signatures, and the messages the bot sends.
 
-Settings are the vault secret `whatsapp/cloud` (Credentials page), a JSON object:
-  token          a System User access token that never expires (whatsapp_business_messaging + _management)
-  phone_id       the Phone number ID from WhatsApp > API Setup (an id, not the number)
-  app_secret     App settings > Basic: Meta signs every webhook call with it
-  verify_token   any random string, also typed into the webhook settings in Meta
-  display_number the bot's number with country code, digits only (shown to people when they link)
-  template       optional: an approved Utility template with one body parameter, for notifications outside
-                 WhatsApp's 24-hour window ("You have a new notification on TW-ai: {{1}}")
-  template_lang  its language code (default "en")
-  api_version    Graph API version (default DEFAULT_VERSION)
+Settings are in the server's .env (owner, 2026-12-18: not the vault, so they aren't on the Credentials page;
+restart the services after changing them):
+  WHATSAPP_TOKEN           a System User access token that never expires (whatsapp_business_messaging + _management)
+  WHATSAPP_PHONE_ID        the Phone number ID from WhatsApp > API Setup (an id, not the number)
+  WHATSAPP_APP_SECRET      App settings > Basic: Meta signs every webhook call with it
+  WHATSAPP_VERIFY_TOKEN    any random string, also typed into the webhook settings in Meta
+  WHATSAPP_DISPLAY_NUMBER  the bot's number with country code (shown to people when they link)
+  WHATSAPP_TEMPLATE        optional: an approved Utility template with one body parameter, for notifications outside
+                           WhatsApp's 24-hour window ("You have a new notification on TW-ai: {{1}}")
+  WHATSAPP_TEMPLATE_LANG   its language code (default "en")
+  WHATSAPP_API_VERSION     Graph API version (default DEFAULT_VERSION)
 
 Traffic to Meta goes direct (not OUTBOUND_PROXY, which is for the agents' web traffic only).
 """
@@ -17,7 +18,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import json
 import logging
 import re
 from dataclasses import dataclass
@@ -26,11 +26,10 @@ from typing import Any
 import httpx
 from sqlalchemy.orm import Session
 
-from app.vault.aesgcm_vault import AESGCMVault
+from app.config import get_settings
 
 logger = logging.getLogger(__name__)
 
-SECRET = "whatsapp/cloud"
 DEFAULT_VERSION = "v23.0"
 GRAPH = "https://graph.facebook.com"
 TEXT_LIMIT = 4096        # WhatsApp's limit for one text message
@@ -58,23 +57,17 @@ class Config:
     api_version: str = DEFAULT_VERSION
 
 
-def config(session: Session) -> Config | None:
-    """None until the admin has added a complete `whatsapp/cloud` secret."""
-    raw = AESGCMVault(session).get(SECRET)
-    if not raw:
-        return None
-    try:
-        data = json.loads(raw)
-        cfg = Config(
-            token=str(data["token"]).strip(), phone_id=str(data["phone_id"]).strip(),
-            app_secret=str(data["app_secret"]).strip(), verify_token=str(data["verify_token"]).strip(),
-            display_number=re.sub(r"\D", "", str(data.get("display_number", ""))),
-            template=str(data.get("template", "")).strip(), template_lang=str(data.get("template_lang") or "en"),
-            api_version=str(data.get("api_version") or DEFAULT_VERSION),
-        )
-    except (ValueError, KeyError, TypeError):
-        logger.warning("the whatsapp/cloud secret is not valid JSON with token, phone_id, app_secret, verify_token")
-        return None
+def config(session: Session | None = None) -> Config | None:
+    """None until WHATSAPP_TOKEN, _PHONE_ID, _APP_SECRET and _VERIFY_TOKEN are all set in .env.
+    (`session` is unused: the settings were in the vault until 2026-12-18.)"""
+    st = get_settings()
+    cfg = Config(
+        token=st.whatsapp_token.strip(), phone_id=st.whatsapp_phone_id.strip(),
+        app_secret=st.whatsapp_app_secret.strip(), verify_token=st.whatsapp_verify_token.strip(),
+        display_number=re.sub(r"\D", "", st.whatsapp_display_number),
+        template=st.whatsapp_template.strip(), template_lang=st.whatsapp_template_lang.strip() or "en",
+        api_version=st.whatsapp_api_version.strip() or DEFAULT_VERSION,
+    )
     return cfg if all((cfg.token, cfg.phone_id, cfg.app_secret, cfg.verify_token)) else None
 
 
@@ -155,7 +148,7 @@ def template_param(text: str) -> str:
 
 def send_template(cfg: Config, to: str, params: list[str]) -> dict[str, Any]:
     if not cfg.template:
-        raise CloudError("no notification template is configured (template in the whatsapp/cloud secret)")
+        raise CloudError("no notification template is configured (WHATSAPP_TEMPLATE in .env)")
     return _post(cfg, {"to": to, "type": "template", "template": {
         "name": cfg.template, "language": {"code": cfg.template_lang},
         "components": [{"type": "body", "parameters": [{"type": "text", "text": template_param(p)} for p in params]}]}})

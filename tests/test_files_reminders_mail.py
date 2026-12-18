@@ -710,6 +710,9 @@ def test_admin_cannot_touch_system_keys_or_personal_mail_logins(client, db):
     # Department mailboxes are connected by the department's members (Settings), not by the admin.
     assert client.put("/v1/admin/secrets", headers=admin, json={"name": "mail/finance", "value": "{}"}).status_code == 403
     assert client.put("/v1/admin/secrets", headers=admin, json={"name": "search/tavily", "value": "k"}).status_code == 204
+    # Service credentials live in the server's .env (owner, 2026-12-18): a vault copy would be ignored and confusing.
+    for name in ("whatsapp/cloud", "oauth/google", "oauth/microsoft", "youtube/api"):
+        assert client.put("/v1/admin/secrets", headers=admin, json={"name": name, "value": "{}"}).status_code == 403
     assert client.get("/v1/admin/secrets", headers=admin).json() == ["search/tavily"]
     assert client.delete("/v1/admin/secrets/search/tavily", headers=admin).status_code == 204
 

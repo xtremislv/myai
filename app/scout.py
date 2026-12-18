@@ -297,7 +297,7 @@ class Tools:
     # description, views, published (YYYY-MM-DD), channel, url.
     covered: Callable[[list[str], list[str]], dict[str, list[dict]]] | None = None
     hits: Callable[[list[str], int, int], list[dict]] | None = None
-    # Whether video() can really look videos up (the youtube/api key is set); None = assume it can. Without it a
+    # Whether video() can really look videos up (YOUTUBE_API_KEY is set); None = assume it can. Without it a
     # round judges nothing: a find judged without its video is stored for good and never judged again.
     video_ready: Callable[[], bool] | None = None
 
@@ -632,7 +632,7 @@ def _judged_today(session: Session, scout_id: str) -> int:
 def _nothing_to_judge(session: Session, scout: Scout, settings: dict, tools: Tools) -> str:
     """Why a round would judge nothing, so it is skipped before searching; "" when it can judge."""
     if tools.video_ready is not None and not tools.video_ready():
-        return "YouTube isn't connected (no youtube/api key), so nothing can be judged; round skipped"
+        return "YouTube isn't connected (no YOUTUBE_API_KEY), so nothing can be judged; round skipped"
     if settings["daily_lookups"] - _judged_today(session, scout.id) <= 0:
         return "today's video-lookup budget is used up; round skipped, judging resumes tomorrow"
     return ""

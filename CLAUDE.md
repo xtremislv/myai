@@ -88,8 +88,8 @@ approvals, NSFW + order-forwarding guards), and OpenTelemetry → Prometheus/Lok
   the live view (`routes_browser.py`); snapshots hide sensitive field values (`_MARK_JS`).
 - `OUTBOUND_PROXY` is for agents' web traffic only (fetch, search APIs, Chromium); keep internal traffic direct.
 - Mailboxes may be signed in with OAuth (`app/mail/oauth.py`, secret `"auth": "oauth"`): always build
-  `MailConfig.from_secret(raw, name=<vault name>)` so refreshed tokens are saved back. App clients are the
-  vault secrets `oauth/google` and `oauth/microsoft`.
+  `MailConfig.from_secret(raw, name=<vault name>)` so refreshed tokens are saved back. App clients are
+  `GOOGLE_OAUTH_*` / `MICROSOFT_OAUTH_*` in `.env`.
 - Agent code runs only through `app/sandbox.py` (as `nobody`, no network, copies of files). Never `exec` model
   code in the gateway. Dashboards are JSON specs checked by `app/dashboards.py` and drawn by `renderDashboard`
   (app.js); they ride on the final assistant message via `context.with_dashboards`, never in a `str` state field.
@@ -105,6 +105,9 @@ approvals, NSFW + order-forwarding guards), and OpenTelemetry → Prometheus/Lok
   only a hash of the rotating refresh part is stored, and the chat key is wrapped by the device secret the server never
   keeps. Pushes (`app/push.py`, vault `push/fcm`) carry no content, only a type and ids: never put reminder, mail or
   chat text in `push.wake(...)`. Revoke devices when a chat key changes (`devices.revoke_all`).
+- Service credentials (owner, 2026-12-18): the YouTube key, WhatsApp settings and the OAuth app clients live in
+  `.env` (`Settings`), never the vault: the Credentials page refuses those names (`routes_admin.IN_ENV`). HTTP client
+  loggers stay at WARNING (`observability.quiet_http_clients`): request URLs can carry keys.
 - WhatsApp (`app/whatsapp/`, docs/WHATSAPP.md): linked numbers only; the bot's conversation key is derived from the
   notes key (`links.chat_key`), never the person's own, so `execution` leaves `user_key` unset when `context.channel`
   is "whatsapp" and `tools_for` drops person-present tools and the person's own data. A new tool that needs the

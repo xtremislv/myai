@@ -70,9 +70,16 @@ class SecretIn(BaseModel):
 PROTECTED_PREFIXES = ("system/", "mail/", "browser/")
 
 
+# Service credentials live in the server's .env since 2026-12-18 (owner): a copy here would be ignored and confusing.
+IN_ENV = ("whatsapp/", "oauth/", "youtube/")
+
+
 def _not_protected(name: str) -> None:
     if name.startswith(PROTECTED_PREFIXES) and name != "mail/notify":  # the server's own sender for reminders
         raise HTTPException(status.HTTP_403_FORBIDDEN, "that credential is managed by the system or by its owner")
+    if name.startswith(IN_ENV):
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            "WhatsApp, Google/Microsoft sign-in and YouTube are set on the server, not here")
 
 
 @router.get("/secrets")

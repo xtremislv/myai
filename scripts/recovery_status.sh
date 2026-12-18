@@ -34,7 +34,7 @@ ver() { .venv/bin/python -c "import importlib.metadata as m;print(m.version('$1'
   done
   wa=$(code -X POST -H 'content-type: application/json' -d '{}' https://tw-ai.in/v1/whatsapp/webhook)
   case "$wa" in
-    503) wa_note="not set up (no \`whatsapp/cloud\` secret)";;
+    503) wa_note="not set up (WHATSAPP_* missing in .env)";;
     401|403) wa_note="set up (unsigned test refused, as it should be)";;
     *) wa_note="unexpected";;
   esac

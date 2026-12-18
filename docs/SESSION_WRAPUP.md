@@ -158,7 +158,7 @@ the web, read and answer mail, manage files, make documents from templates, set 
 | Reminders | In-app bell + browser pop-up, optional email, opt-in morning mail digest. |
 | Alerts | Server alerts go to the admin's in-app bell. |
 | Ordering | Every order asks **"personal or work?"** (agent asks first; the order card enforces it with "Personal: place it" / "Work: send to Accounts"). Personal orders use the person's **saved details** (logins, cards, UPI, addresses), encrypted with their key; only they can view them (after re-entering their password). The agent fills them into pages without seeing them, and only on the right site. Secrets that aren't saved, CVVs and OTPs are asked through a **secure box** in the chat (typed straight into the page). Work orders go to Accounts with company details. CVVs are never stored. |
-| Mail setup | "Sign in with Google / Microsoft" (OAuth; the company's app clients are the vault secrets `oauth/google`, `oauth/microsoft`), or address + app password (Gmail first, then the provider named by the domain). Outlook only via Microsoft sign-in. |
+| Mail setup | "Sign in with Google / Microsoft" (OAuth; the company's app clients are `GOOGLE_OAUTH_*`, `MICROSOFT_OAUTH_*` in `.env`), or address + app password (Gmail first, then the provider named by the domain). Outlook only via Microsoft sign-in. |
 | Data | Agents may run Python (pandas/numpy) in a sandbox and show **temporary dashboards** under replies (owner, 2026-11-04). |
 | Network | The owner rents a VPS in Mumbai and asked for the agents' web traffic to go through it (done). |
 | Infra | Grafana on the server only. No Docker on this host (it's a container). |
@@ -228,7 +228,7 @@ the web, read and answer mail, manage files, make documents from templates, set 
   results; a link on a returned site that isn't one of them (Gemma shortens long Shopify links) is replaced by
   the closest real one.
 
-**YouTube** (2026-11-14, `app/browsing/youtube.py`, official YouTube Data API v3, key = vault secret `youtube/api`)
+**YouTube** (2026-11-14, `app/browsing/youtube.py`, official YouTube Data API v3, key = `YOUTUBE_API_KEY` in `.env`)
 - The company's channels are **TechWiser** (`@techwiser`) and **GadgetWiser** (`@wisergadget`, chosen 2026-11-14: the
   `@gadgetwiser` handle is an empty channel); change them with `YOUTUBE_OWN_CHANNELS`. Agents call them "ours".
 - `youtube_channel` (subs, views, latest uploads with views/day, Shorts vs long, engagement, upload pace; "ours" or
@@ -348,7 +348,7 @@ phone's recognizer if the mic can't be used. Setup: docs/SERVER_SETUP.md "Voice 
 - People connect their own mailbox under My account: **Sign in with Google** (paste back the 127.0.0.1 address
   the browser ends on) or **Sign in with Microsoft** (device code), logging in with XOAUTH2 and refreshing
   tokens automatically (`app/mail/oauth.py`); or address + **app password** (provider chosen from the address,
-  `app/mail/providers.py`). The sign-in buttons stay grey until the admin adds `oauth/google` / `oauth/microsoft`
+  `app/mail/providers.py`). The sign-in buttons stay grey until `GOOGLE_OAUTH_CLIENT_ID` / `MICROSOFT_OAUTH_CLIENT_ID` are in `.env`
   (docs/SERVER_SETUP.md "Mail sign-in"). Gmail answers a normal password with AUTHENTICATIONFAILED (explained to
   the person); Outlook refuses passwords entirely.
 - `summarize_mail` (gist, action, deadline per email), read, search, open, mark, send (confirmed).
@@ -553,8 +553,8 @@ authorised agents), or handing the link to the person (shops already do this).
     and the new server; the owner should accept that model calls (private chats included) then go to Anthropic.
 
 0. **Register the mail sign-in apps** (Google Cloud: Desktop OAuth client, Gmail API, publish the consent screen;
-   Entra: public client, IMAP.AccessAsUser.All + SMTP.Send) and add `oauth/google`, `oauth/microsoft` on the
-   Credentials page; then connect a real mailbox both ways.
+   Entra: public client, IMAP.AccessAsUser.All + SMTP.Send) and put `GOOGLE_OAUTH_*`, `MICROSOFT_OAUTH_*` in
+   `.env`; then connect a real mailbox both ways.
 1. **Try a real personal order** (cheap item) via the globe button: sign in to Amazon in the live panel, ask
    the assistant to order, confirm the card. Fix whatever the real checkout throws up.
 2. **Connect a real mailbox** (sign-in or app password) and check `summarize_mail` + the morning digest.

@@ -74,7 +74,7 @@ def test_pasting_something_without_a_code_is_explained():
 
 def test_not_configured_tells_the_admin_what_to_add(monkeypatch):
     monkeypatch.setattr(oauth, "client", lambda p: None)
-    with pytest.raises(oauth.OAuthError, match="oauth/google"):
+    with pytest.raises(oauth.OAuthError, match="GOOGLE_OAUTH_CLIENT_ID"):
         oauth.google_start("u1")
 
 
@@ -328,3 +328,16 @@ def test_a_sign_in_link_from_someone_else_cannot_connect_your_mailbox_to_them(ca
     out = client.get("/v1/me/mailbox/oauth/google/callback", params={"state": state, "code": "c"},
                      cookies={"tw_oauth": "guessed"})
     assert out.status_code == 403 and saved == []
+
+
+def test_the_app_clients_come_from_the_servers_env(monkeypatch):
+    from app import config
+
+    assert oauth.client(oauth.GOOGLE) is None and oauth.client(oauth.MICROSOFT) is None
+    monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_ID", "gid")
+    monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_SECRET", "gs")
+    monkeypatch.setenv("MICROSOFT_OAUTH_CLIENT_ID", "mid")
+    config.get_settings.cache_clear()
+    assert oauth.client(oauth.GOOGLE) == {"client_id": "gid", "client_secret": "gs"}
+    assert oauth.client(oauth.MICROSOFT) == {"client_id": "mid", "tenant": "common"}
+    assert oauth.configured() == {"google": True, "microsoft": True}
