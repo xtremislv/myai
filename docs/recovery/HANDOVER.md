@@ -71,7 +71,7 @@ the vault secret `whatsapp/cloud` is missing and `whatsapp_links` is empty. Meta
 3. Proxy VPS for agents' web traffic: `PROXY_SSH`, `PROXY_SSH_PORT`, key at `/root/.ssh/proxy_vps`.
 4. Android signing key `~/.config/twai-android/release.jks`: without the old key, installed apps refuse updates.
    Never generate a new one without the owner's decision.
-5. Backups: `BACKUP_DEST` (rclone crypt remote). Until then nightly backups stay on this server. Also ask the
+5. Backups (**owner decided 2026-12-18: set up once everything else is done**): both an off-server copy of `.env` (`VAULT_MASTER_KEY` unlocks the vault) and off-server database backups via `BACKUP_DEST` (rclone crypt remote). Until then nightly backups stay on this server. Also ask the
    owner to keep a copy of `.env` off the server: losing it is why the old data can't be read.
 6. Prepaid credit tracking: `.venv/bin/python -m scripts.llm_credit set <USD from the Console>`.
 7. Optional vault secrets: `push/fcm`, `youtube/api`, `search/tavily` or `search/serper` (`oauth/google` done 2026-12-18),
