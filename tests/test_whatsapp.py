@@ -32,10 +32,16 @@ def db(monkeypatch):
     engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False, future=True)
+    from app.departments.registry import seed_departments
+
+    with factory() as s:  # the real permissions, for tools' ACL checks
+        seed_departments(s)
+        s.commit()
     monkeypatch.setattr(bot, "SessionLocal", factory)
     from app.api import routes_whatsapp
 
     monkeypatch.setattr(routes_whatsapp, "SessionLocal", factory)
+    monkeypatch.setattr("app.orchestrator.tools.SessionLocal", factory)  # ACL checks of tools
     from contextlib import contextmanager
 
     from langgraph.checkpoint.memory import MemorySaver

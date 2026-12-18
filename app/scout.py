@@ -297,6 +297,9 @@ class Tools:
     # description, views, published (YYYY-MM-DD), channel, url.
     covered: Callable[[list[str], list[str]], dict[str, list[dict]]] | None = None
     hits: Callable[[list[str], int, int], list[dict]] | None = None
+    # Whether video() can really look videos up (the youtube/api key is set); None = assume it can. Without it a
+    # round judges nothing: a find judged without its video is stored for good and never judged again.
+    video_ready: Callable[[], bool] | None = None
 
 
 def _json_in(text: str, opener: str = "{"):
@@ -626,6 +629,15 @@ def _judged_today(session: Session, scout_id: str) -> int:
                                               ~ScoutFinding.source.startswith(COVERED)).count()
 
 
+def _nothing_to_judge(session: Session, scout: Scout, settings: dict, tools: Tools) -> str:
+    """Why a round would judge nothing, so it is skipped before searching; "" when it can judge."""
+    if tools.video_ready is not None and not tools.video_ready():
+        return "YouTube isn't connected (no youtube/api key), so nothing can be judged; round skipped"
+    if settings["daily_lookups"] - _judged_today(session, scout.id) <= 0:
+        return "today's video-lookup budget is used up; round skipped, judging resumes tomorrow"
+    return ""
+
+
 def evidence_for(name: str, settings: dict, tools: Tools) -> str:
     """Store and web results for one product, plus where (and for how much) it can be bought in the market,
     including import sites that ship there. A source that fails is skipped."""
@@ -785,6 +797,11 @@ def run_round(session: Session, scout: Scout, tools: Tools, trigger: str = "sche
     session.commit()
     notes: list[str] = []
     say = progress or (lambda text: None)
+    stop = _nothing_to_judge(session, scout, settings, tools)
+    if stop:  # don't spend searches and tokens on a round that can't judge anything
+        run.status, run.finished_at, run.notes = "done", _now(), stop
+        session.commit()
+        return run
     recent = [f.name for f in session.query(ScoutFinding).filter(ScoutFinding.scout_id == scout.id)
               .order_by(ScoutFinding.found_at.desc()).limit(30)]
     rejected = [n for (n,) in session.query(ScoutFinding.name).filter(
@@ -1170,6 +1187,7 @@ def live_tools(scout: Scout) -> Tools:
         shops=lambda q: T.TOOLS["product_search"](state, query=q),
         covered=covered,
         hits=hits,
+        video_ready=lambda: bool(T._youtube_key()),
     )
 
 

@@ -57,6 +57,7 @@ def db(monkeypatch):
         s.commit()
     monkeypatch.setattr(tools, "SessionLocal", Session)
     monkeypatch.setattr(nodes, "SessionLocal", Session)
+    monkeypatch.setattr("app.mail.oauth.SessionLocal", Session)  # never the real vault
     return Session
 
 

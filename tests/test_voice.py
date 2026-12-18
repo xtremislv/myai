@@ -3,16 +3,31 @@ from __future__ import annotations
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from app.api import routes_voice
 from app.auth.security import issue_token
+from app.db.session import Base, get_session
 from app.main import app
 
 
 @pytest.fixture
 def client():
+    """Its own empty database: sign-in must never reach the server's."""
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+
+    def _session():
+        with factory() as s:
+            yield s
+
     routes_voice._recent.clear()
-    return TestClient(app)
+    app.dependency_overrides[get_session] = _session
+    yield TestClient(app)
+    app.dependency_overrides.clear()
 
 
 def _as(uid):

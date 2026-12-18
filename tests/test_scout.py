@@ -149,8 +149,23 @@ def test_the_daily_lookup_budget_stops_judging(db, files):
     sc = _scout(db, daily_lookups=1)
     run = scouts.run_now(db, sc.id, fake_tools({"A One": HIGH, "B Two": HIGH, "C Three": HIGH}))
     assert run.judged == 1
-    run = scouts.run_now(db, sc.id, fake_tools({"D Four": HIGH}))
+    calls: list[str] = []
+    run = scouts.run_now(db, sc.id, fake_tools({"D Four": HIGH}, calls=calls))
     assert run.judged == 0 and "budget" in run.notes
+    assert calls == [] and run.queries == []  # a round that can't judge doesn't search or ask the model
+
+
+def test_without_youtube_a_round_judges_nothing_so_no_find_is_lost(db, files):
+    sc = _scout(db)
+    calls: list[str] = []
+    tools = fake_tools({"A One": HIGH}, calls=calls)
+    tools.video_ready = lambda: False
+    run = scouts.run_now(db, sc.id, tools)
+    assert run.judged == 0 and "YouTube isn't connected" in run.notes and calls == []
+    with db() as s:
+        assert s.query(ScoutFinding).count() == 0
+    tools.video_ready = lambda: True
+    assert scouts.run_now(db, sc.id, tools).judged == 1  # once connected, the same product is judged
 
 
 def test_a_running_scout_is_not_started_twice_and_stale_runs_are_freed(db, files):

@@ -89,6 +89,9 @@ def main() -> None:
     parser.add_argument("--once", action="store_true")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    # httpx logs every request URL at INFO, and the YouTube API carries its key in the URL: keep them out.
+    for name in ("httpx", "httpx2"):
+        logging.getLogger(name).setLevel(logging.WARNING)
 
     if args.once:
         for name, fn in (("reminders", reminders), ("digests", digests), ("welcomes", welcomes),
