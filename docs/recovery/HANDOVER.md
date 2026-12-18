@@ -69,12 +69,11 @@ the vault secret `whatsapp/cloud` is missing and `whatsapp_links` is empty. Meta
    use the official mailboxes (`mail/contact`, `mail/career`, `mail/finance`) without asking.
 2. Add the team under Users (each sets their own password on first sign-in).
 3. Proxy VPS for agents' web traffic: `PROXY_SSH`, `PROXY_SSH_PORT`, key at `/root/.ssh/proxy_vps`.
-4. Android signing key `~/.config/twai-android/release.jks`: without the old key, installed apps refuse updates.
-   Never generate a new one without the owner's decision.
+4. ~~Android signing key~~: the Android app is **shelved** (owner, 2026-12-18): phones use WhatsApp and the website. Nothing is published, so the website offers no download; the code stays. Don't publish, sign or generate a key unless the owner revives it.
 5. Backups (**owner decided 2026-12-18: set up once everything else is done**): both an off-server copy of `.env` (`VAULT_MASTER_KEY` unlocks the vault) and off-server database backups via `BACKUP_DEST` (rclone crypt remote). Until then nightly backups stay on this server. Also ask the
    owner to keep a copy of `.env` off the server: losing it is why the old data can't be read.
 6. Prepaid credit tracking: `.venv/bin/python -m scripts.llm_credit set <USD from the Console>`.
-7. Optional vault secrets: `push/fcm`, `search/tavily` or `search/serper` (`oauth/google` and `youtube/api` done 2026-12-18),
+7. Optional vault secrets: `search/tavily` or `search/serper` (`oauth/google` and `youtube/api` done 2026-12-18),
    `oauth/microsoft`.
 8. Optional cleanup: Docker was installed during the first wrong attempt and is unused (no containers or
    volumes). `docker-compose.yml` still names a MinIO image that can no longer be pulled.

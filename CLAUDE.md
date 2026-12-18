@@ -101,7 +101,7 @@ approvals, NSFW + order-forwarding guards), and OpenTelemetry → Prometheus/Lok
   person-present tools); results are saved with `_save` and announced with `JOB_STARTED`.
 - Web tools must never pass a block/CAPTCHA page off as content (`extract.block_reason`, `tools._readable`).
   `scripts/check_connectivity.py` shows what this network lets through; it changes over time.
-- The Android app (`android/`, docs/ANDROID_APP.md) signs in as a device (`app/devices.py`, `routes_devices.py`):
+- **Shelved 2026-12-18 (owner): phones use WhatsApp and the website; don't publish or sign the app unless the owner revives it.** The Android app (`android/`, docs/ANDROID_APP.md) signs in as a device (`app/devices.py`, `routes_devices.py`):
   only a hash of the rotating refresh part is stored, and the chat key is wrapped by the device secret the server never
   keeps. Pushes (`app/push.py`, vault `push/fcm`) carry no content, only a type and ids: never put reminder, mail or
   chat text in `push.wake(...)`. Revoke devices when a chat key changes (`devices.revoke_all`).
