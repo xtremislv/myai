@@ -69,3 +69,4 @@ field is subscribed), link the admin's number first (approval buttons go to link
 
 ## 2026-12-18
 - 10:55 Admin password reset from the server (the owner did not have it); new recovery code given to the owner. Neither is recorded anywhere.
+- 11:20 Notification mailbox `mail/notify` saved in the vault (Gmail alert account, app password; IMAP and SMTP sign-in checked). Test alert sent to the admins. The admin has no email in Settings yet, so admin alerts go to the alert mailbox itself.

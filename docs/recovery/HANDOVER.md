@@ -65,7 +65,7 @@ the vault secret `whatsapp/cloud` is missing and `whatsapp_links` is empty. Meta
 6. Update `docs/recovery/LOG.md`, then run `scripts/recovery_status.sh --push`.
 
 ## Other open items (waiting on the owner)
-1. `mail/notify` mailbox on the Credentials page: alerts, welcome mails and the watchdog's emails need it. Never
+1. ~~`mail/notify`~~ done 2026-12-18 (Gmail alert account, app password). Never
    use the official mailboxes (`mail/contact`, `mail/career`, `mail/finance`) without asking.
 2. Add the team under Users (each sets their own password on first sign-in).
 3. Proxy VPS for agents' web traffic: `PROXY_SSH`, `PROXY_SSH_PORT`, key at `/root/.ssh/proxy_vps`.
