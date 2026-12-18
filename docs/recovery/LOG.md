@@ -66,3 +66,6 @@ field is subscribed), link the admin's number first (approval buttons go to link
 - 20:13-20:20 Cloudflare tunnel restored from a dashboard token; tw-ai.in and grafana.tw-ai.in answer 200.
 - 20:30 Admin account created; sign-in checked.
 - 20:40 WhatsApp checked: needs the Meta credentials (above).
+
+## 2026-12-18
+- 10:55 Admin password reset from the server (the owner did not have it); new recovery code given to the owner. Neither is recorded anywhere.
