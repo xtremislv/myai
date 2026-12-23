@@ -259,7 +259,7 @@ def test_flagged_messages_get_no_answer_text(db, sent, monkeypatch):
 
 # ---- the WhatsApp channel's tools ----
 def test_whatsapp_leaves_out_the_persons_own_data_and_person_present_tools():
-    from app.departments.packs import PERSON_PRESENT_TOOLS
+    from app.departments.packs import PERSON_PRESENT_TOOLS, WHATSAPP_ONLY_TOOLS
     from app.orchestrator import tools
     from app.orchestrator.context import channel
 
@@ -275,7 +275,8 @@ def test_whatsapp_leaves_out_the_persons_own_data_and_person_present_tools():
     assert {"browser_open", "browser_click", "browser_type", "show_person"} <= private
     assert {"ask_person_to_browse", "browser_commit"} & private == set()
     assert "show_person" not in app_private and "show_person" in research
-    assert {"web_search", "gadget_search", "set_reminder", "make_dashboard"} <= private - {"show_person"} <= app_private
+    assert "ask_person_for_code" in private and "ask_person_for_code" not in app_private
+    assert {"web_search", "gadget_search", "set_reminder", "make_dashboard"} <= private - set(WHATSAPP_ONLY_TOOLS) <= app_private
     assert {"list_mailboxes", "read_mail", "search_mail", "open_mail", "summarize_mail", "mark_mail"} <= private
     assert not research & set(PERSON_PRESENT_TOOLS) and "web_search" in research
 
@@ -644,3 +645,115 @@ def test_bookings_on_whatsapp_go_to_the_single_agent():
     assert bot.whatsapp_mode("team", "order the cheapest of these earbuds") == "single"
     assert bot.whatsapp_mode("agents", "compare the iPhone 17 and Pixel 10 cameras in depth") == "agents"
     assert bot.whatsapp_mode("single", "hi") == "single"
+
+
+# ---- one-time codes (owner, 2026-12-23): the person's reply goes into the page, never to the model ----
+@pytest.fixture
+def code_store(monkeypatch):
+    from app.whatsapp import codes
+
+    monkeypatch.setattr(codes, "_redis", lambda: None)  # this process's memory, never the server's Redis
+    codes._memory.clear()
+    yield codes
+    codes._memory.clear()
+
+
+class _CodeBrowser(_FakeBrowser):
+    def __init__(self, url="https://www.amazon.in/ap/cvf"):
+        super().__init__()
+        self.url, self.filled = url, []
+
+    def url_of(self, key):
+        return self.url
+
+    def fill_value(self, key, ref, value, page_ok, secret=False):
+        from app.browsing.browser import SECRET_FILLED, BrowserError
+
+        why = page_ok(self.url)
+        if why:
+            raise BrowserError(f"not filled: {why}")
+        self.filled.append((key, ref, value, secret))
+        return SECRET_FILLED
+
+
+def _asked(db, monkeypatch, fake):
+    from app.browsing import browser as browser_mod
+    from app.orchestrator import tools
+
+    _link(db)
+    monkeypatch.setattr(browser_mod, "browser", lambda: fake)
+    fake.open.add("u1:whatsapp")
+    state = {"subject_id": "u1", "subject_roles": ["researcher"], "scratchpad": {}}
+    return _as_whatsapp(lambda: tools.ask_person_for_code(state, 7, "the 6-digit OTP Amazon sent by SMS"))
+
+
+def _runner(seen: list):
+    def runner(subject, text, thread, mode, department, *, chat_key, attachments=None):
+        seen.append(text)
+        return "Signed in."
+
+    return runner
+
+
+def test_codes_are_told_from_ordinary_messages(code_store):
+    for text, code in [("123456", "123456"), ("123 456", "123456"), ("*48-21-93*", "482193"), ("AB12CD", "AB12CD"),
+                       ("otp is 123456", "123456"), ("The code: 4821", "4821")]:
+        assert code_store.code_in(text) == code
+    for text in ("done", "iphone 15", "PS5", "book 2 tickets", "flights on 25 12 2026", "call 9876543210"):
+        assert code_store.code_in(text) is None
+
+
+def test_the_code_goes_into_the_page_and_never_to_the_model(db, sent, code_store, monkeypatch):
+    fake = _CodeBrowser()
+    assert _asked(db, monkeypatch, fake).startswith("The person has been asked on WhatsApp")
+    assert "reply with just the code" in _texts(sent)[-1] and "amazon.in" in _texts(sent)[-1]
+    seen: list = []
+    bot.handle_message(_msg("482 193", mid="wamid.c1"), runner=_runner(seen))
+    assert fake.filled == [("u1:whatsapp", 7, "482193", True)]
+    assert len(seen) == 1 and "482193" not in seen[0] and "482 193" not in seen[0] and "field [7]" in seen[0]
+    assert "Code entered." in _texts(sent)
+    assert not code_store.waiting("u1")  # used once
+
+
+def test_anything_else_cancels_the_prompt_and_goes_to_the_agent(db, sent, code_store, monkeypatch):
+    fake = _CodeBrowser()
+    _asked(db, monkeypatch, fake)
+    seen: list = []
+    bot.handle_message(_msg("I didn't get an SMS", mid="wamid.c2"), runner=_runner(seen))
+    assert seen == ["I didn't get an SMS"] and not code_store.waiting("u1") and not fake.filled
+
+
+def test_a_late_code_is_held_back_and_an_unprompted_number_is_not(db, sent, code_store, monkeypatch):
+    fake = _CodeBrowser()
+    seen: list = []
+    _link(db)
+    bot.handle_message(_msg("2026", mid="wamid.c3"), runner=_runner(seen))
+    assert seen == ["2026"]  # no prompt lately: an ordinary message
+    _asked(db, monkeypatch, fake)
+    code_store.cancel("u1")  # as if it expired
+    bot.handle_message(_msg("482193", mid="wamid.c4"), runner=_runner(seen))
+    assert seen == ["2026"] and not fake.filled and "expired" in _texts(sent)[-1]
+
+
+def test_a_code_is_not_typed_once_the_page_moved_to_another_site(db, sent, code_store, monkeypatch):
+    fake = _CodeBrowser()
+    _asked(db, monkeypatch, fake)
+    fake.url = "https://evil.example/otp"
+    seen: list = []
+    bot.handle_message(_msg("482193", mid="wamid.c5"), runner=_runner(seen))
+    assert not fake.filled and not seen
+    assert _texts(sent)[-1].startswith("I couldn't enter the code: the page had moved to another site")
+    assert "482193" not in _texts(sent)[-1]
+
+
+def test_asking_for_a_code_is_for_whatsapp_and_an_open_page_only(db, sent, code_store, monkeypatch):
+    from app.browsing import browser as browser_mod
+    from app.orchestrator import tools
+
+    _link(db)
+    fake = _CodeBrowser()
+    monkeypatch.setattr(browser_mod, "browser", lambda: fake)
+    state = {"subject_id": "u1", "subject_roles": ["researcher"], "scratchpad": {}}
+    assert "WhatsApp only" in tools.ask_person_for_code(state, 7)
+    assert _as_whatsapp(lambda: tools.ask_person_for_code(state, 7)).startswith("ERROR: no page is open")
+    assert not code_store.waiting("u1")

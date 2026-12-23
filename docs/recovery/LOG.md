@@ -93,3 +93,10 @@ field is subscribed), link the admin's number first (approval buttons go to link
   `OBSCURA_CDP_TOKEN` in `.env`. Checked live: Amazon/Reliance Digital stay in Obscura (Chromium gets 403 at
   Reliance Digital and Croma), YouTube and Ultraprolink move to Chromium, request guard and private-address
   refusal work. Tests 910 passed, 13 skipped, lint clean.
+- OTPs on WhatsApp (owner's request): the agent refused to type OTPs (by design, `sensitive_reason`) and the secure
+  box and live browser exist only in the app, so WhatsApp sign-ins with an OTP stopped. New: `ask_person_for_code`
+  asks on WhatsApp and the bot types the person's reply into the field before triage, so the code never reaches the
+  model, history or logs (`app/whatsapp/codes.py`, docs/WHATSAPP.md). The app's secure box now also marks the field
+  so snapshots show "(filled)". Checked in real Chromium and Obscura: a code field and a row of six one-digit boxes
+  are filled and the agent sees only "(filled)" (Obscura has no `maxLength` property: the attribute is read). Branch
+  `whatsapp-otp`, now the live checkout. Tests 916 passed, 13 skipped, lint clean.

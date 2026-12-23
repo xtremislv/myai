@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from app.acl.models import Subject
 from app.api.deps import chat_key_from_token, current_subject
 from app.browsing import logins
-from app.browsing.browser import BrowserError, browser
+from app.browsing.browser import SECRET_NOT_ENTERED, BrowserError, browser
 from app.browsing.netguard import Blocked
 
 router = APIRouter(prefix="/v1/browser", tags=["browser"])
@@ -126,8 +126,11 @@ def secret(scope: str, body: SecretIn, subject: Subject = Depends(current_subjec
         return None if site_of(url) == body.site else f"the page moved to {site_of(url)}, so nothing was typed"
 
     try:
-        b.call(b.fill_value, key, body.ref, body.value, same_site)
+        done = b.call(b.fill_value, key, body.ref, body.value, same_site, True)
     except BrowserError as e:
         raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from None
+    if done == SECRET_NOT_ENTERED:
+        raise HTTPException(status.HTTP_409_CONFLICT, "the page had to be reopened, so nothing was typed; "
+                                                      "ask the assistant to read the page and ask again")
     logins.persist(subject.id, scope, key_for_logins, force=True)
     return StateOut(open=True, url=b.call(b.url_of, key))

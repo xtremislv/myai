@@ -13,6 +13,7 @@ main                 6ee1b2e  first commit (the original Docker-based platform)
              └─ whatsapp-bot  (the assistant on WhatsApp: linking, replies, result page, notifications, approvals)
              └─ server-recovery  (rebuild after the 2026-12-17 disk loss: OpenTelemetry pin, recovery log)
                  └─ obscura-browser  (agents browse in Obscura first, Chromium as the fallback)
+                     └─ whatsapp-otp  (OTPs sent on WhatsApp go into the page, never to the model)
 ```
 
 `android-app` contains all of `server-native-setup` (merged in on 2026-11-10), so folding it back is a
@@ -25,7 +26,8 @@ fast-forward as long as nothing new lands on `server-native-setup` first.
 | `android-app` | `server-native-setup` @ 83e5e06 (merged) | Android app + device sign-in and push APIs | Live on the server since 2026-11-10 |
 | `claude-api-migration` | `android-app` @ cefbdbc | Claude as the model (`LLM_PROVIDER=anthropic`), install/migrate scripts for an 8 vCPU / 16 GB no-GPU Ubuntu server | Live on the Claude server since 2026-11-17 |
 | `server-recovery` | `claude-api-migration` @ 4a767dc | Rebuild after the server lost its disk: `docs/recovery/LOG.md` | Live checkout since 2026-12-17 |
-| `obscura-browser` | `server-recovery` @ 3c52fbe | Agents' browser: Obscura first, Chromium fallback (`docs/OBSCURA.md`) | Live checkout since 2026-12-23 |
+| `obscura-browser` | `server-recovery` @ 3c52fbe | Agents' browser: Obscura first, Chromium fallback (`docs/OBSCURA.md`) | Live 2026-12-23 |
+| `whatsapp-otp` | `obscura-browser` @ eece1f8 | One-time codes on WhatsApp typed into the page without the model (`docs/WHATSAPP.md`) | Live checkout since 2026-12-23 |
 | `whatsapp-bot` | `claude-api-migration` @ cdcd0e6 | The assistant on WhatsApp (Cloud API): `docs/WHATSAPP.md` | New 2026-11-17 |
 
 ## `whatsapp-bot` (2026-11-17): what changed

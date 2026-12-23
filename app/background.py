@@ -28,7 +28,7 @@ OUTPUTS = ("doc", "sheet", "both")
 
 # Need a person present, or would start another job.
 NOT_IN_BACKGROUND = frozenset({
-    "ask_person_to_browse", "ask_person_for_secret", "list_saved_details", "fill_saved",
+    "ask_person_to_browse", "ask_person_for_secret", "ask_person_for_code", "list_saved_details", "fill_saved",
     "browser_open", "browser_read", "browser_click", "browser_type", "browser_select", "browser_scroll",
     "browser_back", "browser_commit", "send_mail", "delete_file", "initiate_payment", "manage_bill",
     "manage_order", "book_service", "mail_to_sheet", "start_background_task", "web_research", "job_status",

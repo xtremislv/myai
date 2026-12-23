@@ -102,7 +102,7 @@ class FakeBrowser:
     def call(self, fn, *args):
         return fn(*args)
 
-    def fill_value(self, key, ref, value, page_ok):
+    def fill_value(self, key, ref, value, page_ok, secret=False):
         why = page_ok(self.url)
         if why:
             from app.browsing.browser import BrowserError

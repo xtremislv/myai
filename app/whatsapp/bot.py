@@ -152,6 +152,12 @@ def handle_message(message: dict, *, runner=None) -> None:
         if button and not button.startswith(ASK_BUTTON):
             _button(session, cfg, phone, user, button)
             return
+        if message.get("type") == "text":
+            step = _code_step(cfg, phone, user.id, text)
+            if step is True:
+                return
+            if step:  # the code went in: tell the agent (not the code), as this turn's message
+                text = step
         heard, images, seen = "", None, ""
         if message.get("type") in ("audio", "document"):
             got = _media(session, cfg, phone, link, message)
@@ -170,6 +176,87 @@ def handle_message(message: dict, *, runner=None) -> None:
             return
         user_id, thread = user.id, links.thread_id(link)
     answer(cfg, user_id, thread, phone, text.strip(), runner=runner, heard=heard, images=images, seen=seen)
+
+
+# ---- one-time codes (codes.py): the person's reply goes into the page, never to the model ----
+CODE_ASK = ("{what} for {site}: reply with just the code. It goes straight into the page; the assistant "
+            "doesn't see it. (Expires in 5 minutes. Send anything else to cancel.)")
+CODE_ENTERED = ("[The person sent the code through the secure code prompt and it was typed into field [{ref}] "
+                "on {site}. You don't see it. Read the page and carry on: press its Verify/Continue button if it "
+                "has one.]")
+CODE_LATE = ("That looks like a code, but the code prompt has expired, so I didn't use it or pass it on. If the "
+             "site still needs it, ask me to carry on and I'll ask for it again (the site may send a new one).")
+CODE_FAILED = "I couldn't enter the code: {why}. I didn't pass it on. Tell me to carry on to try again."
+
+
+def ask_code(user_id: str, ref: int, what: str, site: str, scope: str) -> str:
+    """For tools.ask_person_for_code: wait for this person's code for field [ref] and ask them for it.
+    "Sent" or an ERROR line for the model."""
+    from app.whatsapp import codes
+
+    with SessionLocal() as session:
+        cfg = cloud.config(session)
+        link = links.get(session, user_id)
+        if cfg is None or link is None or not link.phone:
+            return "ERROR: this person has no linked WhatsApp number."
+        if not links.in_window(link):
+            return "ERROR: WhatsApp only allows replies within 24 hours of the person's last message."
+        phone = link.phone
+    codes.ask(user_id, ref, what, site, scope)
+    if not _send(cfg, phone, CODE_ASK.format(what=what[:1].upper() + what[1:], site=site)):
+        codes.cancel(user_id)
+        return "ERROR: the message couldn't be sent on WhatsApp."
+    return "Sent"
+
+
+def _code_step(cfg: cloud.Config, phone: str, user_id: str, text: str) -> bool | str | None:
+    """Before anything else reads a text message: True if it was a code and is dealt with here (never passed on),
+    a message for the agent if the code was entered, None if it goes on as usual (and cancels a waiting prompt)."""
+    from app.whatsapp import codes
+
+    code = codes.code_in(text)
+    if code is None:
+        if text.strip() and codes.waiting(user_id):
+            codes.cancel(user_id)
+        return None
+    prompt = codes.take(user_id)
+    if prompt is None:
+        if codes.asked_lately(user_id):
+            _send(cfg, phone, CODE_LATE)
+            return True
+        return None  # no prompt lately: an ordinary message with a number in it
+    why = _enter_code(user_id, prompt, code)
+    if why:
+        _send(cfg, phone, CODE_FAILED.format(why=why))
+        return True
+    _send(cfg, phone, "Code entered.")
+    return CODE_ENTERED.format(ref=prompt["ref"], site=prompt["site"])
+
+
+def _enter_code(user_id: str, prompt: dict, code: str) -> str:
+    """Type the code into the prompt's field: "" when done, else why not (never the code)."""
+    from app.browsing import logins
+    from app.browsing.browser import SECRET_NOT_ENTERED, BrowserError, browser
+    from app.wallet import site_of
+
+    b = browser()
+    key = logins.session_key(user_id, prompt["scope"])
+    if not b.has(key):
+        return "the browser had closed"
+
+    def same_site(url: str) -> str | None:
+        return None if site_of(url) == prompt["site"] else "the page had moved to another site"
+
+    try:
+        done = b.call(b.fill_value, key, int(prompt["ref"]), code, same_site, True)
+    except BrowserError as e:
+        return str(e).removeprefix("not filled: ")
+    except Exception as e:  # noqa: BLE001 - the type only
+        logger.warning("whatsapp code entry failed: %s", type(e).__name__)
+        return "the page didn't respond"
+    if done == SECRET_NOT_ENTERED:
+        return "the page had to be reopened"
+    return ""
 
 
 def _visual(session: Session, cfg: cloud.Config, phone: str, link, message: dict) -> tuple[str, list, str] | None:

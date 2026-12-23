@@ -41,6 +41,7 @@ TOOL_STEPS = {
     "fetch_page": "Reading {url}",
     "scrape_page": "Extracting {what} from {url}",
     "show_person": "Sending you a screenshot",
+    "ask_person_for_code": "Asking you for {what}",
     "browser_open": "Opening {url}",
     "browser_read": "Reading the page",
     "browser_click": "Clicking on the page",

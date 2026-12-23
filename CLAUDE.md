@@ -117,7 +117,9 @@ approvals, NSFW + order-forwarding guards), and OpenTelemetry → Prometheus/Lok
   is "whatsapp" and `tools_for` drops person-present tools and the person's own data. A new tool that needs the
   person at a screen goes in `PERSON_PRESENT_TOOLS`. Never log message text; the webhook checks Meta's signature.
   The WhatsApp browser uses scope `whatsapp` (`logins.EPHEMERAL_SCOPES`: no saved logins in or out) and shows pages
-  through `show_person` (`packs.WHATSAPP_ONLY_TOOLS`, left out of the app by `tools_for`). Photos and video frames
+  through `show_person` (`packs.WHATSAPP_ONLY_TOOLS`, left out of the app by `tools_for`). OTPs (owner, 2026-12-23):
+  `ask_person_for_code` + `app/whatsapp/codes.py`; `bot._code_step` runs before triage, so a code never reaches the
+  model, history or logs; keep it first for text messages, and fill codes only with `fill_value(..., secret=True)`. Photos and video frames
   reach the model only through `context.attachment_images` (+ `with_attachments`), never graph state; media decoding
   goes through `app/whatsapp/media.py` (ffmpeg as `nobody`, limits, `-protocol_whitelist file`). A blocked page is
   reported with `extract.block_kind`/`blocked_advice`; the playbook is `nodes.BLOCKED_HINT`.

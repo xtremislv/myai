@@ -34,6 +34,15 @@ which breaks WhatsApp's terms and gets numbers banned). Code: `app/whatsapp/` an
   `show_person` it sends a screenshot of the page with a question and up to 3 reply buttons (a CAPTCHA or sign-in
   page, a seat map, a product to confirm), at most 3 a turn; a button's words are the person's next message.
   Booking and paying (`browser_commit`) stay in the app: the agent gets to the final choice and gives the link.
+- **One-time codes (owner, 2026-12-23):** when a page asks for an OTP, the agent calls `ask_person_for_code` on the
+  code field and the bot asks "reply with just the code" (`app/whatsapp/codes.py`). The person's next message is
+  checked before anything else reads it: a code ("482193", "482 193", "otp is 482193", "AB12CD") is typed straight
+  into that field on the same site (`Browser.fill_value` with `secret`, which also types across a row of one-digit
+  boxes and marks them so snapshots show only "(filled)"), and the agent hears only that it was entered. The code is
+  never added to the conversation, the history or a log. Anything else cancels the prompt and goes to the agent. The
+  prompt lasts 5 minutes; a code sent up to 30 minutes after a prompt is held back ("expired, ask again") rather than
+  passed on. The code still travels through WhatsApp and Meta like any message, and stays in the person's own chat.
+  Not covered: a code read out in a voice note goes to the model as words. Password sign-ins stay in the app.
 - **Blocked sites:** tool results say what kind of block it was (address, CAPTCHA, sign-in, busy) and the agent tries
   other sources first (District and PVR INOX for movies when BookMyShow blocks this server's address).
 - **Approvals:** linked admins get approval requests with Approve / Reject buttons. Someone who asked for work on

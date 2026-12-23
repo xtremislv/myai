@@ -63,7 +63,7 @@ WHATSAPP_NOTE = (
     "runs in the background. Whenever the person needs to SEE something to decide or to confirm (a CAPTCHA or "
     "sign-in page, a seat map, showtimes, the product you found, a filled form), use show_person: it sends them "
     "a screenshot of the page with your question and up to 3 reply buttons, then stop and wait for their "
-    "reply. They can't solve a CAPTCHA or sign in from WhatsApp: say what else can be done (another site, the "
+    "reply. When a page asks for a one-time code (OTP) the site sent them, call ask_person_for_code on the code field and stop: their reply goes into the field without you seeing it (never ask for the code yourself or type it). They can't solve a CAPTCHA from WhatsApp, or sign in with a password: say what else can be done (another site, the "
     "link to do it themselves, or the TW-ai app's live browser). Booking and paying can't be finished here: get "
     "as far as the final choice (seats, price), show it, and give the link to finish. Photos and videos the "
     "person sends here are shown to you as pictures (a video as frames in order, plus the words spoken): look at "

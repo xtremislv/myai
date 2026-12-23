@@ -88,7 +88,9 @@ PERSON_PRESENT_TOOLS = ("ask_person_to_browse", "ask_person_for_secret", "fill_s
 # "whatsapp": no saved logins, which are locked with the person's own key, and nothing kept), and the person
 # sees it through screenshots (show_person) instead of the live view. browser_commit (booking, paying)
 # stays in the app, where the person confirms it.
-WHATSAPP_ONLY_TOOLS = ("show_person",)  # given only on WhatsApp (tools.tools_for), never in the app
+# ask_person_for_code (owner, 2026-12-23): the person's reply is typed into the page by the bot, never seen by the
+# model (app/whatsapp/codes.py).
+WHATSAPP_ONLY_TOOLS = ("show_person", "ask_person_for_code")  # given only on WhatsApp (tools.tools_for), never in the app
 WHATSAPP_BROWSE_TOOLS = (*(t for t in BROWSE_TOOLS if t not in PERSON_PRESENT_TOOLS), *WHATSAPP_ONLY_TOOLS)
 WHATSAPP_PRIVATE_TOOLS = (  # web_research is left out: in private chat it saves its sheet to My files
     *(t for t in LOOKUP_TOOLS if t != "web_research"), *WHATSAPP_BROWSE_TOOLS, *WHATSAPP_MAIL_TOOLS,

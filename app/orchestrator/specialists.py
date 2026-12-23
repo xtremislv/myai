@@ -136,7 +136,7 @@ SPECIALISTS: dict[str, Specialist] = {
             tools=(
                 "browser_open", "browser_read", "browser_click", "browser_type", "browser_select",
                 "browser_scroll", "browser_back", "fetch_page", "scrape_page", "web_search",
-                "show_person",  # WhatsApp only (tools_for leaves it out in the app)
+                "show_person", "ask_person_for_code",  # WhatsApp only (tools_for leaves them out in the app)
             ),
             max_rounds=10,
             prompt=(
@@ -260,6 +260,7 @@ SPECIALISTS: dict[str, Specialist] = {
                 "browser_read", "browser_click", "browser_type", "browser_select", "browser_scroll",
                 "browser_back", "ask_person_to_browse", "browser_commit", "set_reminder",
                 "list_saved_details", "fill_saved", "ask_person_for_secret", "show_person",
+                "ask_person_for_code",
             ),
             max_rounds=16,
             prompt=(
@@ -521,7 +522,8 @@ def _unfinished_order(name: str, state: dict[str, Any], own: list[dict[str, Any]
     if not ORDER_WORDS.search(task) or ORDER_ENDS.search(report):
         return False
     called = {tc["function"]["name"] for m in own if m.get("role") == "assistant" for tc in m.get("tool_calls") or []}
-    stopped_for_person = called & {"browser_commit", "ask_person_to_browse", "ask_person_for_secret", "show_person"}
+    stopped_for_person = called & {"browser_commit", "ask_person_to_browse", "ask_person_for_secret", "show_person",
+                                   "ask_person_for_code"}
     return bool(called & {"browser_open", "browser_click"}) and not stopped_for_person
 
 

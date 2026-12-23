@@ -139,7 +139,7 @@ _MARK_JS = r"""
     let value = '';
     const ident = [el.name, el.id, el.getAttribute('autocomplete'), el.getAttribute('placeholder'),
                    el.getAttribute('aria-label')].filter(Boolean).join(' ');
-    const secret = el.type === 'password' || SENSITIVE.test(ident);
+    const secret = el.type === 'password' || el.hasAttribute('data-tw-secret') || SENSITIVE.test(ident);
     if ((tag === 'input' || tag === 'textarea') && !secret) value = (el.value || '').slice(0, 40);
     if (secret && el.value) value = '(filled)';
     if (tag === 'select') value = (el.options[el.selectedIndex] || {}).text || '';
@@ -316,6 +316,22 @@ class _Moved(Exception):
 
 
 # Shown above the page after a move to Chromium, so the model doesn't assume its step was done.
+# A code the person sent (fill_value secret=True): mark the field and, for a row of one-digit boxes, the boxes
+# beside it, so _MARK_JS shows their values only as "(filled)".
+# Returns the field's maxlength (-1 if none), read from the attribute too: Obscura has no maxLength property.
+_SECRET_JS = r"""
+(el) => {
+  const most = (e) => e.maxLength > 0 ? e.maxLength : parseInt(e.getAttribute('maxlength') || '-1', 10) || -1;
+  el.setAttribute('data-tw-secret', '1');
+  const box = el.form || (el.parentElement && el.parentElement.parentElement);
+  if (box && most(el) > 0 && most(el) <= 3) {
+    for (const e of box.querySelectorAll('input')) if (most(e) > 0 && most(e) <= 3) e.setAttribute('data-tw-secret', '1');
+  }
+  return most(el);
+}
+"""
+SECRET_FILLED = "Entered."
+SECRET_NOT_ENTERED = "NOT ENTERED: the page had to be reopened in Chromium"
 MOVED_NOTE = ("The fast browser couldn't handle this page, so it was reopened in Chromium (same sign-ins, same "
               "address). Nothing from your last step was done here: read the page and do it again with the new "
               "numbers{commit}.")
@@ -749,10 +765,12 @@ class Browser:
         s = await self._session(key, create=False)
         return s.page.url
 
-    async def fill_value(self, key: str, ref: int, value: str, page_ok) -> str:
+    async def fill_value(self, key: str, ref: int, value: str, page_ok, secret: bool = False) -> str:
         """Type `value` into control [ref], if page_ok(current url) returns None (else its reason).
         Checked under the session lock, so the page can't change between the check and the typing.
-        A failure in Obscura moves the session to Chromium without typing: the model fills it again."""
+        A failure in Obscura moves the session to Chromium without typing: the model fills it again.
+        secret: a code the person sent (an OTP): the field is marked so snapshots show it only as "(filled)",
+        a row of one-digit boxes is typed across, and only SECRET_FILLED / SECRET_NOT_ENTERED come back."""
         async def body(s: _Session) -> str:
             why = page_ok(s.page.url)
             if why:
@@ -760,6 +778,19 @@ class Browser:
             handle, info = await self._element(s.page, ref)
             if info["tag"] not in ("input", "textarea") and info.get("role") not in ("textbox", "combobox"):
                 raise BrowserError(f"[{ref}] is not a text field")
+            if secret:
+                most = int(await handle.evaluate(_SECRET_JS) or -1)  # marked before typing: never read unmarked
+                if 0 < most < len(value):
+                    # One box per digit: the page moves to the next box itself as each one is typed.
+                    try:
+                        await handle.click()
+                        await s.page.keyboard.type(value, delay=80)
+                    except Exception as e:  # noqa: BLE001
+                        if s.engine == "obscura":
+                            raise _Moved("error") from None
+                        raise BrowserError(f"could not fill [{ref}]: {_short(e)}") from None
+                    await asyncio.sleep(0.5)
+                    return SECRET_FILLED
             try:
                 await handle.fill(value, timeout=10_000)
             except Exception:  # noqa: BLE001
@@ -771,9 +802,14 @@ class Browser:
                         raise _Moved("error") from None
                     raise BrowserError(f"could not fill [{ref}]: {_short(e)}") from None
             await asyncio.sleep(0.5)
+            if secret:
+                return SECRET_FILLED
             return await self._snapshot(s.page, f"Filled [{ref}] '{info['text'] or info['field'][:40]}'.")
 
-        return await self._act(key, body)
+        async def not_entered(_page, _note) -> str:
+            return SECRET_NOT_ENTERED
+
+        return await self._act(key, body, after=not_entered if secret else None)
 
     # ---- saved logins and the person's live view (app/api/routes_browser.py) ----
     def has(self, key: str) -> bool:

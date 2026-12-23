@@ -1527,6 +1527,41 @@ def ask_person_for_secret(state: dict[str, Any], ref: int, what: str) -> str:
             "enter; when they reply that it's done, read the page and carry on. Don't call more tools now.")
 
 
+def ask_person_for_code(state: dict[str, Any], ref: int, what: str = "the one-time code (OTP)") -> str:
+    """WhatsApp only: ask the person to reply with a one-time code (an OTP the site sent them) for field [ref].
+    Their reply is typed straight into that field by the bot (app/whatsapp/codes.py): it never reaches you, the
+    conversation or a log; you only hear that it was entered."""
+    from app.browsing import logins
+    from app.browsing.browser import browser
+    from app.orchestrator.context import channel
+    from app.wallet import site_of
+
+    if (err := _enforce(state, "read", "web", "browse")) is not None:
+        return err
+    if channel.get() != "whatsapp":
+        return "ERROR: ask_person_for_code works on WhatsApp only. In the app, use ask_person_for_secret."
+    scope, _ = _browser_scope(state)
+    owner = _subject(state).id
+    b = browser()
+    key = logins.session_key(owner, scope)
+    if not b.has(key):
+        return "ERROR: no page is open. Open the page with the code field first."
+    try:
+        url = b.call(b.url_of, key)
+    except Exception as e:  # noqa: BLE001
+        return f"ERROR: no page is open ({type(e).__name__})"
+    what = " ".join(str(what or "").split())[:120] or "the one-time code (OTP)"
+    from app.whatsapp import bot
+
+    sent = bot.ask_code(owner, int(ref), what, site_of(url), scope)
+    if sent.startswith("ERROR"):
+        return sent
+    return ("The person has been asked on WhatsApp to reply with " + what + " for " + site_of(url) + ". Their "
+            "reply goes straight into the field; you won't see it. Stop here and end this turn with one short "
+            "line. When it's entered you'll get a message saying so: then read the page and carry on (press the "
+            "page's Verify/Continue button if it has one).")
+
+
 def product_search(state: dict[str, Any], query: str, site: str = "") -> str:
     """Products on shopping sites (Amazon, Flipkart; or site=croma / reliancedigital / all)."""
     if (err := _enforce(state, "read", "web", "search")) is not None:
@@ -2699,6 +2734,7 @@ TOOLS: dict[str, Callable[..., Any]] = {
     "fill_saved": fill_saved,
     "ask_person_for_secret": ask_person_for_secret,
     "show_person": show_person,
+    "ask_person_for_code": ask_person_for_code,
     "browser_open": browser_open,
     "browser_read": browser_read,
     "browser_click": browser_click,
@@ -2862,6 +2898,11 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
                             "anything you can't do with saved details). Then stop and tell them what to do.",
     "list_saved_details": "The person's saved logins, cards, UPI IDs and addresses (masked) with their ids. "
                           "kind: login, card, upi or address.",
+    "ask_person_for_code": "WhatsApp: when a page asks for a one-time code (OTP, verification code) the site sent "
+                           "the person, ask them for it here: ref = the code field (the first box if there is "
+                           "one box per digit), what = e.g. 'the 6-digit OTP Amazon sent by SMS'. Their reply is "
+                           "typed into the field without you seeing it. Never ask for the code in your own words "
+                           "or type it yourself. Then stop and wait.",
     "fill_saved": "Type one field of a saved detail into browser field [ref], e.g. detail_id='a1b2', field="
                   "'password'. Fields: login username/password; card number/name/expiry/expiry_month/"
                   "expiry_year; upi upi_id; address name/phone/line1/line2/city/state/pincode. You never "
