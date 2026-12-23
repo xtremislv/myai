@@ -17,6 +17,11 @@ Read this first after the 2026-12-17 rebuild. Then `docs/recovery/LOG.md` (what 
   real database).
 - Scouts: TechWiser Instagram runs every 40 min; a round with no YouTube key or no video lookups left is skipped.
 
+## Since 2026-12-23
+- Live checkout is branch **`obscura-browser`** (= `server-recovery` + Obscura). Agents browse in Obscura first,
+  Chromium when a page fails there: `docs/OBSCURA.md`. Off switch: `BROWSER_ENGINE=chromium` in `.env` + restart.
+- WhatsApp notifications fail with Meta error 132001 since 2026-12-20 (template not found): item 2 below is urgent.
+
 ## Start here next session (left by the owner on 2026-12-18 evening)
 1. **Rotate keys** (owner): the YouTube key (it was in the logs), plus the GitHub token, Anthropic key and tunnel
    token pasted in chat on 2026-12-17. Update `.env` / the credential and tunnel files, restart, check.
@@ -32,6 +37,7 @@ Read this first after the 2026-12-17 rebuild. Then `docs/recovery/LOG.md` (what 
 | Alert mailbox, people's mailboxes, notes key | the vault (Credentials page shows `mail/notify` only) |
 | Cloudflare tunnel credentials and config | `/root/.cloudflared/<tunnel-id>.json` and `.yml` (made from a dashboard token; no `cert.pem`, so the tunnel is run by ID) |
 | GitHub token for pushing | `/root/.config/git/myai-credentials` (repo-local credential helper) |
+| Obscura CDP token (`OBSCURA_CDP_TOKEN`) | `/root/myai/.env` |
 
 The owner pasted the GitHub token, Anthropic key and tunnel token in chat on 2026-12-17: remind them to rotate
 them, then update `.env`, the credential file and the tunnel files.

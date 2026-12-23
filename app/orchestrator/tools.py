@@ -2383,10 +2383,15 @@ def show_person(state: dict[str, Any], message: str, options: str = "", screensh
             "next message: carry on from there.")
 
 
-def browser_open(state: dict[str, Any], url: str) -> str:
+def browser_open(state: dict[str, Any], url: str, engine: str = "") -> str:
+    """engine: "" (the default: the fast browser first, Chromium by itself when a page fails there), or
+    "chromium" / "obscura" when the person asks for one (kept for this conversation's browser)."""
     if _leaks(state, url=url):
         return LEAK_REFUSAL
-    return _browse(state, "read", "open", url)
+    engine = str(engine or "").strip().lower()
+    if engine not in ("", "chromium", "obscura"):
+        return "ERROR: engine must be empty, 'chromium' or 'obscura'."
+    return _browse(state, "read", "open", url, engine)
 
 
 def browser_read(state: dict[str, Any]) -> str:
@@ -2950,7 +2955,10 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
                    "false sends only the question. If a popup covers the page it isn't sent: close the popup first "
                    "(popup_ok true only when the popup itself is what they must see).",
     "browser_open": "Open a URL in a real browser (runs JavaScript, keeps cookies for this task). "
-                    "Shows the page text and numbered controls.",
+                    "Shows the page text and numbered controls. Leave engine empty: a fast browser is tried first "
+                    "and Chromium takes over by itself when a page fails there. engine='chromium' only when the "
+                    "person asks for Chrome/Chromium (or the normal browser), 'obscura' when they ask for the fast "
+                    "one again; the choice stays for this conversation.",
     "browser_read": "Show the current browser page again with its numbered controls.",
     "browser_click": "Click control [ref] on the current page (label: its text, optional, checked so a "
                      "changed page isn't clicked by mistake). Buttons that book, pay, send or submit are "

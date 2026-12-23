@@ -81,3 +81,15 @@ field is subscribed), link the admin's number first (approval buttons go to link
 - 17:20-17:32 With the owner's go-ahead the 30 finds judged without a video were deleted, and a round was run by hand: 10 products judged with reference videos looked up, 5 new finds (e.g. a foldable electric kettle with a 14.5M-view video, a balancing bird with 21M). The pipeline works end to end.
 - 19:00-19:45 By the owner's decision, the YouTube key, the WhatsApp settings and the Google sign-in client moved from the vault to `.env` (`YOUTUBE_API_KEY`, `WHATSAPP_*`, `GOOGLE_OAUTH_*`; Microsoft sign-in likewise when it's added), so a non-technical admin can't change or delete them on the Credentials page. The page now refuses those names and says they're set on the server. Values were copied without being shown, checked identical, the services restarted, then the three vault entries were deleted. Checked live: webhook 401 unsigned / 403 wrong verify token / 200 signed, Google sign-in starts, YouTube answers.
 - 19:18 The gateway also logged YouTube request URLs with the key (6 lines, after a YouTube search in chat). HTTP client loggers are now quiet in every process (`observability.quiet_http_clients`); the log file was redacted and a Loki delete request filed for those lines (Loki applies it within ~24 h). Rotate the YouTube key.
+
+## 2026-12-23
+- Checked the server after 5 days: all services up, nightly backups since 2026-12-19 (on this server only). Not
+  logged here before: the team's accounts exist now (6 users) and 5 WhatsApp numbers are linked. WhatsApp
+  notifications fail since 2026-12-20 with Meta error 132001 (template `twai_notification` not found for the name
+  or language): the template check below is still open.
+- Obscura added as the agents' browser by the owner's decision, built with stealth, Chromium kept as the fallback
+  (`docs/OBSCURA.md`, branch `obscura-browser`, now the live checkout). Built as user `obscura` from v0.2.9
+  (`scripts/install_obscura.sh`), service `obscura` on loopback with a token, `BROWSER_ENGINE=obscura` and
+  `OBSCURA_CDP_TOKEN` in `.env`. Checked live: Amazon/Reliance Digital stay in Obscura (Chromium gets 403 at
+  Reliance Digital and Croma), YouTube and Ultraprolink move to Chromium, request guard and private-address
+  refusal work. Tests 910 passed, 13 skipped, lint clean.

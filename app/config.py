@@ -101,9 +101,15 @@ class Settings(BaseSettings):
     gadget_stores: str = ""
     # Speech to text for the chat box (scripts/stt_server.py, Whisper on this machine). Empty = voice off.
     stt_url: str = "http://127.0.0.1:8011"
-    # Headless Chromium sessions: one per person, closed after this many idle seconds.
+    # Headless browser sessions: one per person, closed after this many idle seconds.
     browser_max_sessions: int = 6
     browser_idle_seconds: int = 600
+    # Agents' browser engine (app/browsing/browser.py): "obscura" = the Obscura CDP server is tried first and
+    # Chromium takes over a session when a page fails there (or the person asks); "chromium" = Chromium only.
+    browser_engine: str = "chromium"
+    # Obscura's CDP server (scripts/install_obscura.sh, started by start_native.sh as user `obscura`, loopback only).
+    obscura_cdp_url: str = "ws://127.0.0.1:9222"
+    obscura_cdp_token: str = ""
 
     # --- Postgres ---
     postgres_dsn: str = "postgresql://ai:ai@postgres:5432/ai_platform"

@@ -24,6 +24,9 @@ env_value() { grep -m1 "^$1=" .env | cut -d= -f2-; }
 # Redis has a password (requirepass): redis-cli reads it from here, never from the command line.
 export REDISCLI_AUTH="$(env_value REDIS_PASSWORD)"
 claude() { [[ "$(env_value LLM_PROVIDER)" == anthropic ]]; }
+# Agents' fast browser (app/browsing/browser.py, scripts/install_obscura.sh): only with BROWSER_ENGINE=obscura.
+OBSCURA_BIN="${OBSCURA_BIN:-/opt/obscura-bin/obscura}"
+obscura_on() { [[ "$(env_value BROWSER_ENGINE)" == obscura ]]; }
 
 # Background services are tracked by PID file: matching command lines with pgrep also
 # matches unrelated shells whose text happens to mention the service.
@@ -57,6 +60,8 @@ status() {
   up retention "alive retention"
   [[ "$(env_value SCHEDULER_OFF)" == 1 ]] || up scheduler "alive scheduler"
   up stt "curl -sf http://127.0.0.1:8011/health | grep -q true"
+  # Up = it answers, and refuses a caller without the token (401).
+  obscura_on && up obscura "alive obscura && curl -s -o /dev/null -m 5 -w '%{http_code}' http://127.0.0.1:9222/json/version | grep -q 401"
   up loki "curl -sf http://127.0.0.1:3100/ready"
   up alloy "curl -sf http://127.0.0.1:12345/-/ready"
   up prometheus "curl -sf http://127.0.0.1:9090/-/ready"
@@ -86,7 +91,7 @@ if [[ "${1:-}" == "status" ]]; then status; exit 0; fi
 if [[ "${1:-}" == "stop" ]]; then
   # The watchdog first, so it doesn't restart the rest.
   stopping=()
-  for name in watchdog tunnel app-tunnel grafana-tunnel scheduler retention stt gateway vllm proxy-tunnel \
+  for name in watchdog tunnel app-tunnel grafana-tunnel scheduler retention stt gateway obscura vllm proxy-tunnel \
               grafana prometheus alloy loki minio; do
     if alive "$name"; then
       pid="$(cat "$LOG_DIR/$name.pid")"
@@ -161,6 +166,23 @@ if [[ -n "$(env_value PROXY_SSH)" ]]; then
     echo "proxy tunnel dropped; reconnecting in 5s"; sleep 5
   done'
   sleep 3
+fi
+
+# Obscura's CDP server for the agents' browser: loopback only, token required, as the unprivileged user `obscura`,
+# with a clean environment (the token is passed in it, never on a command line). RUST_LOG=off: its log would hold
+# page addresses and console text, which can come from private chats. Workers are recycled above 1.5 GB or 6 h.
+if obscura_on; then
+  if [[ -x "$OBSCURA_BIN" ]] && id obscura >/dev/null 2>&1 && [[ -n "$(env_value OBSCURA_CDP_TOKEN)" ]]; then
+    OBSCURA_CDP_TOKEN="$(env_value OBSCURA_CDP_TOKEN)" OBSCURA_PROXY="$(env_value OUTBOUND_PROXY)" OBSCURA_BIN="$OBSCURA_BIN" \
+    start_bg obscura bash -c 'for v in $(compgen -e); do [[ $v == OBSCURA_CDP_TOKEN || $v == OBSCURA_PROXY || $v == OBSCURA_BIN ]] || unset "$v"; done
+      export HOME=/opt/obscura PATH=/usr/bin:/bin RUST_LOG=off; cd /opt/obscura
+      proxy=$OBSCURA_PROXY bin=$OBSCURA_BIN; unset OBSCURA_PROXY OBSCURA_BIN
+      exec setpriv --reuid obscura --regid obscura --init-groups --no-new-privs "$bin" ${proxy:+--proxy "$proxy"} \
+        serve --port 9222 --stealth --workers 2 --worker-max-rss 1500 --worker-max-age 21600'
+  else
+    echo "  obscura: BROWSER_ENGINE=obscura but it isn't installed or OBSCURA_CDP_TOKEN is empty" \
+         "(scripts/install_obscura.sh); agents use Chromium." >&2
+  fi
 fi
 
 # The model can take minutes to load; the gateway doesn't wait for it (/readyz reports it).

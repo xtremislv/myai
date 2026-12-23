@@ -87,6 +87,10 @@ approvals, NSFW + order-forwarding guards), and OpenTelemetry → Prometheus/Lok
   chat uses `web:commit-private` and is always confirmed by the person. Sign-in/OTP/payment are the person's, via
   the live view (`routes_browser.py`); snapshots hide sensitive field values (`_MARK_JS`).
 - `OUTBOUND_PROXY` is for agents' web traffic only (fetch, search APIs, Chromium); keep internal traffic direct.
+- Browser engines (owner, 2026-12-23; docs/OBSCURA.md): with `BROWSER_ENGINE=obscura` a session opens in Obscura
+  (stealth, loopback CDP with `OBSCURA_CDP_TOKEN`) and `Browser._act`/`_move` move it to Chromium when a page fails
+  there or the person asks (`browser_open(engine=...)`). New page actions go through `_act`; a move never repeats
+  the failed step (commits need a new approval). Never log page addresses; Obscura runs with `RUST_LOG=off`.
 - Mailboxes may be signed in with OAuth (`app/mail/oauth.py`, secret `"auth": "oauth"`): always build
   `MailConfig.from_secret(raw, name=<vault name>)` so refreshed tokens are saved back. App clients are
   `GOOGLE_OAUTH_*` / `MICROSOFT_OAUTH_*` in `.env`.

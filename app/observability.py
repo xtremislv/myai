@@ -51,6 +51,9 @@ llm_task_tokens_total = Counter("llm_task_tokens_total", "LLM tokens by task", [
 llm_latency_seconds = Histogram("llm_latency_seconds", "LLM call latency", ["model"])
 acl_decisions_total = Counter("acl_decisions_total", "ACL decisions", ["decision", "action"])
 graph_node_total = Counter("graph_node_total", "LangGraph node executions", ["node"])
+# Agents' browser (app/browsing/browser.py): sessions opened per engine, and Obscura sessions moved to Chromium.
+browser_sessions_total = Counter("browser_sessions_total", "Browser sessions opened", ["engine"])
+browser_fallbacks_total = Counter("browser_fallbacks_total", "Obscura sessions moved to Chromium", ["reason"])
 
 # --- Request Manager metrics (labeled by department) ---
 rm_requests_total = Counter("rm_requests_total", "Request Manager requests", ["department", "outcome"])

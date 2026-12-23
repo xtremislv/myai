@@ -1,8 +1,15 @@
 """An interactive headless browser for agents: open a page, read it, click, type, choose.
 
-One isolated Chromium context per person (no shared cookies), closed after
+One isolated browser context per person (no shared cookies), closed after
 `browser_idle_seconds`. Playwright runs on its own asyncio loop in one background thread;
 graph nodes call the sync helpers below from any thread.
+
+Two engines (owner, 2026-12-23): with BROWSER_ENGINE=obscura a session first opens in Obscura (a light
+Rust browser with stealth, its CDP server on loopback, one connection per session so people's pages run in
+parallel). When a page fails there (an error, a refusal of the address, an empty page) or the person asks,
+the session moves to Chromium with its cookies and page and stays there until it is closed for being idle.
+A move never repeats the step that failed: the model reads the page again and decides (a commit needs a new
+approval).
 
 What the model sees of a page is a snapshot: the title, the readable text, and the visible
 controls, each with a number (ref) it uses to act on them.
@@ -18,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import logging
 import re
 import threading
 import time
@@ -29,6 +37,9 @@ from app.browsing.fetch import USER_AGENT
 from app.browsing.netguard import Blocked, check_url
 from app.config import get_settings
 
+logger = logging.getLogger(__name__)
+
+ENGINES = ("obscura", "chromium")
 NAV_TIMEOUT_MS = 30_000
 VIEWPORT = {"width": 1280, "height": 900}
 # Shown above a page that is a site's block or "unavailable" answer to an automated browser. Don't
@@ -291,6 +302,23 @@ class _Session:
     page: Any
     last_used: float = field(default_factory=time.monotonic)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    engine: str = "chromium"
+    conn: Any = None  # Obscura: this session's own CDP connection, closed with it
+    seed: dict | None = None  # the saved login it was opened with, for a move to Chromium
+
+
+class _Moved(Exception):
+    """Raised inside a session's lock when its Obscura page failed: the caller moves it to Chromium."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+# Shown above the page after a move to Chromium, so the model doesn't assume its step was done.
+MOVED_NOTE = ("The fast browser couldn't handle this page, so it was reopened in Chromium (same sign-ins, same "
+              "address). Nothing from your last step was done here: read the page and do it again with the new "
+              "numbers{commit}.")
 
 
 class BrowserError(RuntimeError):
@@ -305,6 +333,7 @@ class Browser:
         self._sessions: dict[str, _Session] = {}
         self._pw = None
         self._chromium = None
+        self._prefer: dict[str, str] = {}  # session key -> engine chosen for it (person asked, or Obscura failed)
 
     # ---- loop thread ----
     def _ensure_loop(self) -> asyncio.AbstractEventLoop:
@@ -338,6 +367,7 @@ class Browser:
             for key, s in list(self._sessions.items()):
                 if time.monotonic() - s.last_used > idle and not s.lock.locked():
                     await self._close(key)
+                    self._prefer.pop(key, None)  # a new conversation starts with the default engine again
 
     def shutdown(self) -> None:
         """Close Chromium and Playwright's driver cleanly when the process exits."""
@@ -358,16 +388,54 @@ class Browser:
             pass
 
     # ---- sessions ----
-    async def _browser(self):
-        if self._chromium is None or not self._chromium.is_connected():
+    async def _playwright(self):
+        if self._pw is None:
             from playwright.async_api import async_playwright
 
-            self._pw = self._pw or await async_playwright().start()
+            self._pw = await async_playwright().start()
+        return self._pw
+
+    async def _browser(self):
+        if self._chromium is None or not self._chromium.is_connected():
+            self._pw = await self._playwright()
             self._chromium = await self._pw.chromium.launch(
                 args=["--disable-dev-shm-usage", "--no-first-run", "--disable-background-networking"],
                 proxy=_chromium_proxy(),
             )
         return self._chromium
+
+    def engine_for(self, key: str) -> str:
+        """The engine a new session for `key` opens in."""
+        if key in self._prefer:
+            return self._prefer[key]
+        return "obscura" if get_settings().browser_engine.strip().lower() == "obscura" else "chromium"
+
+    async def _obscura(self):
+        """A new CDP connection to the Obscura server (one per session: pages on one connection share a thread)."""
+        settings = get_settings()
+        token = settings.obscura_cdp_token
+        return await (await self._playwright()).chromium.connect_over_cdp(
+            settings.obscura_cdp_url, timeout=10_000,
+            headers={"Authorization": f"Bearer {token}"} if token else None,
+        )
+
+    async def _context(self, engine: str, storage_state: dict | None) -> tuple[Any, Any]:
+        """(context, its own connection or None) in `engine`."""
+        settings = get_settings()
+        common = dict(
+            locale="en-IN", timezone_id=settings.timezone, viewport=VIEWPORT, accept_downloads=False,
+            service_workers="block", java_script_enabled=True, storage_state=storage_state,
+            **indian_location(settings),
+        )
+        if engine == "obscura":
+            conn = await self._obscura()
+            try:
+                # No user agent of ours: stealth mode keeps it consistent with the rest of its fingerprint.
+                return await conn.new_context(**common), conn
+            except Exception:
+                await _quietly(conn.close())
+                raise
+        return await (await self._browser()).new_context(user_agent=USER_AGENT, **common), None
 
     async def _session(self, key: str, create: bool = True, storage_state: dict | None = None) -> _Session:
         s = self._sessions.get(key)
@@ -379,28 +447,91 @@ class Browser:
         if len(self._sessions) >= get_settings().browser_max_sessions:
             oldest = min(self._sessions, key=lambda k: self._sessions[k].last_used)
             await self._close(oldest)
-        settings = get_settings()
-        context = await (await self._browser()).new_context(
-            user_agent=USER_AGENT, locale="en-IN", timezone_id=settings.timezone,
-            viewport=VIEWPORT, accept_downloads=False,
-            service_workers="block", java_script_enabled=True, storage_state=storage_state,
-            **indian_location(settings),
-        )
+        engine = self.engine_for(key)
+        try:
+            context, conn = await self._context(engine, storage_state)
+        except Exception as e:  # noqa: BLE001 - Obscura down or refusing: Chromium serves this session
+            if engine != "obscura":
+                raise
+            logger.warning("obscura unavailable, using chromium: %s", type(e).__name__)
+            _count_fallback("unavailable")
+            engine = "chromium"
+            context, conn = await self._context(engine, storage_state)
         await context.route("**/*", _guard_request)
         await context.route_web_socket("**/*", _guard_websocket)
         page = await context.new_page()
         page.set_default_timeout(15_000)
-        s = _Session(context, page)
+        s = _Session(context, page, engine=engine, conn=conn, seed=storage_state)
         self._sessions[key] = s
+        _count_session(engine)
         return s
 
     async def _close(self, key: str) -> None:
         s = self._sessions.pop(key, None)
         if s is not None:
+            await _quietly(s.context.close())
+            if s.conn is not None:
+                await _quietly(s.conn.close())
+
+    async def _move(self, key: str, engine: str, reason: str) -> tuple[_Session, str]:
+        """Reopen `key` in `engine` with the session's current cookies (or the saved login it started with).
+        Returns the new session and the address the old one was on. Never logs the address."""
+        old = self._sessions.get(key)
+        url, state = "", None
+        if old is not None:
+            url = old.page.url
             try:
-                await s.context.close()
-            except Exception:  # noqa: BLE001
-                pass
+                state = await old.context.storage_state()
+            except Exception:  # noqa: BLE001 - a broken page: fall back to the login it was opened with
+                state = old.seed
+            await self._close(key)
+        self._prefer[key] = engine
+        if engine == "chromium":
+            logger.info("browser session moved to chromium: %s", reason)
+            _count_fallback(reason)
+        return await self._session(key, storage_state=state), url
+
+    async def _act(self, key: str, body, *, create: bool = False, commit: bool = False, after=None,
+                   reopen: bool = True):
+        """Run `body(session)` under the session's lock. When the session is in Obscura and the page fails
+        there, move it to Chromium and return `after(session, note)` (default: a snapshot that says nothing
+        was done): the failed step is never repeated by itself."""
+        s = await self._session(key, create=create)
+        async with s.lock:
+            try:
+                return await body(s)
+            except _Moved as m:
+                reason = m.reason
+            except BrowserError:
+                raise
+            except Exception as e:  # noqa: BLE001
+                if s.engine != "obscura":
+                    raise
+                reason = "error"
+                logger.info("obscura page failed: %s", type(e).__name__)
+        new, url = await self._move(key, "chromium", reason)
+        note = MOVED_NOTE.format(commit=" (it needs a new approval)" if commit else "")
+        async with new.lock:
+            if reopen and url.startswith(("http://", "https://")):
+                try:
+                    await new.page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
+                except Exception as e:  # noqa: BLE001
+                    raise BrowserError(f"could not reopen the page in Chromium: {_short(e)}") from None
+                await self._settle(new.page)
+            return await (after or self._snapshot)(new.page, note)
+
+    async def _check_obscura_page(self, s: _Session, status: int | None = None) -> None:
+        """In Obscura, a page that isn't usable moves the session to Chromium (raises _Moved)."""
+        if s.engine != "obscura":
+            return
+        if status is not None and status >= 400 and status != 404:
+            raise _Moved("http")
+        title, text = extract.page_text(await s.page.content())
+        kind = extract.block_kind(title, text)
+        if kind and kind[0] in ("address", "busy"):  # a CAPTCHA or sign-in page is the person's, in any engine
+            raise _Moved("refused")
+        if len(text) < THIN_PAGE_CHARS and len(await s.page.evaluate(_MARK_JS, 150)) < 5:
+            raise _Moved("empty")
 
     # ---- actions (run on the loop) ----
     async def _settle(self, page) -> None:
@@ -462,28 +593,58 @@ class Browser:
             raise BrowserError(f"there is no control [{ref}] on the page now; read the page again")
         return handle, await handle.evaluate(_INFO_JS)
 
-    async def open(self, key: str, url: str) -> str:
+    async def open(self, key: str, url: str, engine: str = "") -> str:
+        """Open `url`. engine: "" = the session's engine; "chromium"/"obscura" = move the session there first
+        (the person asked, or the model saw the page fail)."""
         if not url.startswith(("http://", "https://")):
             url = "https://" + url
         check_url(url)
-        s = await self._session(key)
-        async with s.lock:
+        engine = engine.strip().lower()
+        if engine and engine not in ENGINES:
+            raise BrowserError(f"engine must be one of {', '.join(ENGINES)}")
+        if engine == "obscura" and get_settings().browser_engine.strip().lower() != "obscura":
+            raise BrowserError("the fast browser (Obscura) isn't turned on on this server; Chromium is used")
+        current = self._sessions.get(key)
+        if engine and (current.engine if current is not None else self.engine_for(key)) != engine:
+            if current is not None:
+                await self._move(key, engine, "asked")
+            else:
+                self._prefer[key] = engine
+                if engine == "chromium":
+                    _count_fallback("asked")
+
+        async def body(s: _Session) -> str:
             try:
                 resp = await s.page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
             except Exception as e:  # noqa: BLE001
+                if s.engine == "obscura":
+                    raise _Moved("error") from None
                 raise BrowserError(f"could not open {url}: {_short(e)}") from None
             await self._settle(s.page)
+            await self._check_obscura_page(s, resp.status if resp is not None else None)
             status = f"(HTTP {resp.status})" if resp is not None and resp.status >= 400 else ""
             return await self._snapshot(s.page, status)
 
+        async def reopened(page, note: str) -> str:  # a failed open: the new session opens the asked address
+            try:
+                resp = await page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
+            except Exception as e:  # noqa: BLE001
+                raise BrowserError(f"could not open {url}: {_short(e)}") from None
+            await self._settle(page)
+            status = f"(HTTP {resp.status})" if resp is not None and resp.status >= 400 else ""
+            return await self._snapshot(page, " ".join(x for x in ("(Opened in Chromium: the fast browser couldn't "
+                                                                    "load this page.)", status) if x))
+
+        return await self._act(key, body, create=True, after=reopened, reopen=False)
+
     async def read(self, key: str) -> str:
-        s = await self._session(key, create=False)
-        async with s.lock:
+        async def body(s: _Session) -> str:
             return await self._snapshot(s.page)
 
+        return await self._act(key, body)
+
     async def click(self, key: str, ref: int, commit: bool = False, expect: str = "") -> str:
-        s = await self._session(key, create=False)
-        async with s.lock:
+        async def body(s: _Session) -> str:
             handle, info = await self._element(s.page, ref)
             if commit:
                 if expect and expect.lower() not in info["text"].lower():
@@ -514,9 +675,10 @@ class Browser:
             note = f"Clicked [{ref}] '{info['text']}'." + (" (committed after approval)" if commit else "")
             return await self._snapshot(s.page, note)
 
+        return await self._act(key, body, commit=commit)
+
     async def type(self, key: str, ref: int, text: str, press_enter: bool) -> str:
-        s = await self._session(key, create=False)
-        async with s.lock:
+        async def body(s: _Session) -> str:
             handle, info = await self._element(s.page, ref)
             why = sensitive_reason(info)
             if why:
@@ -531,6 +693,8 @@ class Browser:
                     await handle.click()
                     await s.page.keyboard.type(text, delay=20)
                 except Exception as e:  # noqa: BLE001
+                    if s.engine == "obscura":
+                        raise _Moved("error") from None
                     raise BrowserError(f"could not type into [{ref}]: {_short(e)}") from None
             note = f"Typed into [{ref}]."
             if press_enter:
@@ -544,9 +708,10 @@ class Browser:
                 await asyncio.sleep(0.8)  # let autocomplete suggestions appear
             return await self._snapshot(s.page, note)
 
+        return await self._act(key, body)
+
     async def select(self, key: str, ref: int, option: str) -> str:
-        s = await self._session(key, create=False)
-        async with s.lock:
+        async def body(s: _Session) -> str:
             handle, info = await self._element(s.page, ref)
             if info["tag"] != "select":
                 return f"[{ref}] is not a dropdown list; click it to open it, then click the option."
@@ -560,20 +725,24 @@ class Browser:
             await self._settle(s.page)
             return await self._snapshot(s.page, f"Chose '{option}' in [{ref}].")
 
+        return await self._act(key, body)
+
     async def scroll(self, key: str, direction: str) -> str:
-        s = await self._session(key, create=False)
-        async with s.lock:
+        async def body(s: _Session) -> str:
             dy = -800 if direction.lower().startswith("up") else 800
             await s.page.mouse.wheel(0, dy)
             await asyncio.sleep(0.8)
             return await self._snapshot(s.page, f"Scrolled {'up' if dy < 0 else 'down'}.")
 
+        return await self._act(key, body)
+
     async def back(self, key: str) -> str:
-        s = await self._session(key, create=False)
-        async with s.lock:
+        async def body(s: _Session) -> str:
             await s.page.go_back(timeout=NAV_TIMEOUT_MS)
             await self._settle(s.page)
             return await self._snapshot(s.page, "Went back.")
+
+        return await self._act(key, body)
 
     # ---- saved details and secrets: typed by the server, never shown to the model ----
     async def url_of(self, key: str) -> str:
@@ -582,9 +751,9 @@ class Browser:
 
     async def fill_value(self, key: str, ref: int, value: str, page_ok) -> str:
         """Type `value` into control [ref], if page_ok(current url) returns None (else its reason).
-        Checked under the session lock, so the page can't change between the check and the typing."""
-        s = await self._session(key, create=False)
-        async with s.lock:
+        Checked under the session lock, so the page can't change between the check and the typing.
+        A failure in Obscura moves the session to Chromium without typing: the model fills it again."""
+        async def body(s: _Session) -> str:
             why = page_ok(s.page.url)
             if why:
                 raise BrowserError(f"not filled: {why}")
@@ -598,13 +767,21 @@ class Browser:
                     await handle.click()
                     await s.page.keyboard.type(value, delay=20)
                 except Exception as e:  # noqa: BLE001
+                    if s.engine == "obscura":
+                        raise _Moved("error") from None
                     raise BrowserError(f"could not fill [{ref}]: {_short(e)}") from None
             await asyncio.sleep(0.5)
             return await self._snapshot(s.page, f"Filled [{ref}] '{info['text'] or info['field'][:40]}'.")
 
+        return await self._act(key, body)
+
     # ---- saved logins and the person's live view (app/api/routes_browser.py) ----
     def has(self, key: str) -> bool:
         return key in self._sessions
+
+    def engine_of(self, key: str) -> str | None:
+        s = self._sessions.get(key)
+        return None if s is None else s.engine
 
     async def ensure(self, key: str, storage_state: dict | None) -> bool:
         """Open the session with a saved login (cookies) if it isn't open. True if it was created."""
@@ -616,35 +793,53 @@ class Browser:
     async def state_of(self, key: str) -> dict | None:
         """Cookies and local storage of an open session, to save its logins."""
         s = self._sessions.get(key)
-        return None if s is None else await s.context.storage_state()
+        if s is None:
+            return None
+        try:
+            return await s.context.storage_state()
+        except Exception:  # noqa: BLE001 - not readable now: keep what is saved rather than save nothing
+            if s.engine == "obscura":
+                return None
+            raise
 
     async def popup(self, key: str) -> str:
         """The POPUP note when a popup or dialog covers this session's page, else "" (for show_person)."""
-        s = await self._session(key, create=False)
-        async with s.lock:
+        async def body(s: _Session) -> str:
             elements = await s.page.evaluate(_MARK_JS, 150)
             found = await s.page.evaluate(_OVERLAY_JS)
             return popup_note(found, elements) if found else ""
 
+        async def after(page, _note: str) -> str:
+            elements = await page.evaluate(_MARK_JS, 150)
+            found = await page.evaluate(_OVERLAY_JS)
+            return popup_note(found, elements) if found else ""
+
+        return await self._act(key, body, after=after)
+
     async def screen(self, key: str) -> tuple[bytes, str, str]:
         """(JPEG of the visible page, url, title), for the person watching."""
-        s = await self._session(key, create=False)
-        async with s.lock:
-            return await s.page.screenshot(type="jpeg", quality=60), s.page.url, await s.page.title()
+        async def shot(page, _note: str = "") -> tuple[bytes, str, str]:
+            return await page.screenshot(type="jpeg", quality=60), page.url, await page.title()
+
+        async def body(s: _Session) -> tuple[bytes, str, str]:
+            return await shot(s.page)
+
+        return await self._act(key, body, after=shot)
 
     async def human(self, key: str, action: str, x: int = 0, y: int = 0, text: str = "", url: str = "") -> str:
-        """An action by the person in the live view. Nothing they type is logged or returned."""
-        s = await self._session(key, create=action == "open")
-        async with s.lock:
+        """An action by the person in the live view. Nothing they type is logged or returned. In Obscura, a
+        failure moves the session to Chromium and the person sees the reopened page (and does the step again)."""
+        async def body(s: _Session) -> str:
             page = s.page
             if action == "open":
-                if not url.startswith(("http://", "https://")):
-                    url = "https://" + url
-                check_url(url)
+                target = url if url.startswith(("http://", "https://")) else "https://" + url
+                check_url(target)
                 try:
-                    await page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
+                    await page.goto(target, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
                 except Exception as e:  # noqa: BLE001
-                    raise BrowserError(f"could not open {url}: {_short(e)}") from None
+                    if s.engine == "obscura":
+                        raise _Moved("error") from None
+                    raise BrowserError(f"could not open {target}: {_short(e)}") from None
             elif action == "click":
                 await page.mouse.click(max(0, min(x, VIEWPORT["width"])), max(0, min(y, VIEWPORT["height"])))
             elif action == "type":
@@ -662,26 +857,40 @@ class Browser:
             await asyncio.sleep(0.6)
             return page.url
 
+        async def after(page, _note: str) -> str:
+            return page.url
+
+        return await self._act(key, body, create=action == "open", after=after)
+
     async def html_of(self, url: str) -> str:
         """The rendered HTML of a public page, in a throwaway session (used by search)."""
         check_url(url)
-        key = "__search__"
-        s = await self._session(key)
-        async with s.lock:
-            await s.page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
+
+        async def load(page) -> str:
+            await page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
             try:
-                await s.page.wait_for_load_state("load", timeout=5_000)
+                await page.wait_for_load_state("load", timeout=5_000)
             except Exception:  # noqa: BLE001
                 pass
-            await _pass_challenge(s.page)
-            html = await s.page.content()
+            await _pass_challenge(page)
+            html = await page.content()
             if len(extract.page_text(html)[1]) < THIN_PAGE_CHARS:  # results drawn by script after load
                 try:
-                    await s.page.wait_for_load_state("networkidle", timeout=6_000)
+                    await page.wait_for_load_state("networkidle", timeout=6_000)
                 except Exception:  # noqa: BLE001 - busy pages never go idle; read what's there
                     pass
-                html = await s.page.content()
+                html = await page.content()
             return html
+
+        async def body(s: _Session) -> str:
+            html = await load(s.page)
+            await self._check_obscura_page(s)
+            return html
+
+        async def again(page, _note: str) -> str:
+            return await load(page)
+
+        return await self._act("__search__", body, create=True, after=again, reopen=False)
 
     async def close(self, key: str) -> str:
         await self._close(key)
@@ -757,6 +966,31 @@ def text_from(text: str, ratio: float) -> str:
     start = min(int(len(text) * ratio), len(text) - PAGE_TEXT_CHARS)
     start = text.rfind("\n", 0, start) + 1
     return f"[… {start} characters above]\n" + text[start:]
+
+
+async def _quietly(awaitable) -> None:
+    try:
+        await awaitable
+    except Exception:  # noqa: BLE001 - closing something already broken
+        pass
+
+
+def _count_session(engine: str) -> None:
+    try:
+        from app.observability import browser_sessions_total
+
+        browser_sessions_total.labels(engine=engine).inc()
+    except Exception:  # noqa: BLE001 - metrics never break browsing
+        pass
+
+
+def _count_fallback(reason: str) -> None:
+    try:
+        from app.observability import browser_fallbacks_total
+
+        browser_fallbacks_total.labels(reason=reason).inc()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _short(e: Exception) -> str:
