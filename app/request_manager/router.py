@@ -10,6 +10,7 @@ handle_request() runs the control-plane pipeline:
 """
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass, field
 
@@ -33,6 +34,8 @@ from app.request_manager import concurrency as concurrency_limits
 from app.request_manager import guards
 from app.request_manager.classifier import classify
 from app.request_manager.quota import QuotaLimiter, default_quota
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -279,13 +282,18 @@ def resolve_approval(session: Session, approval: Approval, *, resumer=resume_gra
                     reason=approval.reason)
 
 
-def execute_task(session: Session, task: DepartmentTask, processor_id: str, *, runner=run_graph) -> RMResult:
+def execute_task(session: Session, task: DepartmentTask, processor_id: str, *, runner=run_graph,
+                 message: str | None = None) -> RMResult:
     """Run a claimed inbox task as a member of its department, on a thread of its
-    own so the processor's conversations stay separate."""
+    own so the processor's conversations stay separate. message: carry the task on with this (a note that the
+    processor did their part, e.g. entered the company card) instead of starting it."""
+    from app.orchestrator.context import work_task
+
     subject = Subject(id=processor_id, roles=(task.department,))
-    req = RMRequest(message=task.message, thread_id=f"task-{task.id}", mode=task.mode)
+    req = RMRequest(message=message or task.message, thread_id=f"task-{task.id}", mode=task.mode)
     start = time.perf_counter()
     release_connection(session)
+    token = work_task.set(task.id)
     try:
         out = runner(subject, req, task.department)
     except Exception as e:  # noqa: BLE001
@@ -293,6 +301,8 @@ def execute_task(session: Session, task: DepartmentTask, processor_id: str, *, r
         session.commit()
         _finish(session, subject, task.department, "error", type(e).__name__, start)
         return RMResult("error", task.department, task_id=task.id, reason="the task failed")
+    finally:
+        work_task.reset(token)
 
     if isinstance(out, PendingAction):
         approval = _park(
@@ -310,6 +320,28 @@ def execute_task(session: Session, task: DepartmentTask, processor_id: str, *, r
     session.commit()
     _finish(session, subject, task.department, "ok", "inbox task", start)
     return RMResult("ok", task.department, reply=out, task_id=task.id)
+
+
+def carry_on_task(task_id: str, processor_id: str, note: str) -> None:
+    """The processor did their part of an inbox task outside the run (entered the company card in the card form):
+    run the task on with `note`, in the background (it may take minutes)."""
+    import threading
+
+    def go() -> None:
+        from app.db.session import SessionLocal
+
+        with SessionLocal() as session:
+            task = session.get(DepartmentTask, task_id)
+            if task is None or task.state not in ("done", "processing"):
+                return
+            task.state = "processing"
+            session.commit()
+            try:
+                execute_task(session, task, processor_id, message=note)
+            except Exception as e:  # noqa: BLE001 - the type only
+                logger.error("inbox task carry-on failed: %s", type(e).__name__)
+
+    threading.Thread(target=go, name="task-carry-on", daemon=True).start()
 
 
 def _finish(session, subject, department, outcome, reason, start) -> None:

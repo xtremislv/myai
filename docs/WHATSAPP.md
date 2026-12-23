@@ -43,6 +43,18 @@ which breaks WhatsApp's terms and gets numbers banned). Code: `app/whatsapp/` an
   prompt lasts 5 minutes; a code sent up to 30 minutes after a prompt is held back ("expired, ask again") rather than
   passed on. The code still travels through WhatsApp and Meta like any message, and stays in the person's own chat.
   Not covered: a code read out in a voice note goes to the model as words. Password sign-ins stay in the app.
+- **Paying (owner, 2026-12-23), personal purchases:**
+  - *Card:* the agent calls `ask_person_for_card` with the payment form's field refs; the bot sends a link to TW-ai's
+    secure card form (`/ui/#card=<token>`, 10 minutes, the person signs in). Card numbers never go through WhatsApp
+    (Meta's policy forbids asking for them in a chat). The person picks a saved card or types one and may save it to
+    their own saved details; the CVV is asked every time and never stored. The server types it into the page
+    (`app/cardform.py`, `Browser.fill_card`) and the agent carries on, told only that it was entered.
+  - *UPI:* the agent chooses UPI / QR on the page and `show_payment_qr` sends the QR code as a picture; the person pays
+    from their own UPI app (scan, or upload from the gallery) with their PIN.
+  - *Pay:* `browser_commit` works in private WhatsApp chats: the run stops, the bot sends a screenshot and the order
+    summary with **Pay** / **Cancel** buttons, and only that tap clicks the button (once, for that exact step, 15
+    minutes). A 3-D Secure OTP afterwards goes through `ask_person_for_code`.
+  - Work purchases go to Accounts, who pay with the company's cards (`app/companycards.py`); each payment is approved by Accounts.
 - **Blocked sites:** tool results say what kind of block it was (address, CAPTCHA, sign-in, busy) and the agent tries
   other sources first (District and PVR INOX for movies when BookMyShow blocks this server's address).
 - **Approvals:** linked admins get approval requests with Approve / Reject buttons. Someone who asked for work on

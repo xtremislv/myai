@@ -100,3 +100,12 @@ field is subscribed), link the admin's number first (approval buttons go to link
   so snapshots show "(filled)". Checked in real Chromium and Obscura: a code field and a row of six one-digit boxes
   are filled and the agent sees only "(filled)" (Obscura has no `maxLength` property: the attribute is read). Branch
   `whatsapp-otp`, live since the gateway restart at 17:25 (all services up, readyz ready). Tests 916 passed, 13 skipped, lint clean.
+- Payments (owner's request: the assistant refused to pay or enter card details). Causes: card fields sit in the
+  payment gateway's frame, which page snapshots didn't read; on WhatsApp there were no cards, no Pay step and no
+  QR. New, branch `payments`: snapshots and actions reach frames with a form; a secure card form
+  (`ask_person_for_card`) in the chat, or by link on WhatsApp, with saved cards or a new one (saved if ticked;
+  CVV never stored); Pay / Cancel buttons on WhatsApp; `show_payment_qr` for UPI; the company's cards for work,
+  added and used by Accounts, each payment approved by Accounts (no longer the admin). Checked in Chromium and
+  Obscura: card fields, month/year dropdowns, a form inside a cross-site frame (Chromium; Obscura can't fill in
+  frames and moves to Chromium) and the QR picture. Not tried against a real payment gateway. Tests 932 passed,
+  13 skipped, lint clean.

@@ -112,12 +112,20 @@ class DecisionIn(BaseModel):
     reason: str = ""
 
 
+def _decider(subject: Subject, session: Session) -> Subject:
+    """The admin (ACL), or an Accounts member, who decides the company's payments only (approvals.may_decide)."""
+    if "account" in subject.roles:
+        return subject
+    return require_admin(subject, session)
+
+
 @router.get("/v1/approvals", response_model=list[ApprovalOut])
 def list_approvals(
-    _admin: Subject = Depends(require_admin),
+    subject: Subject = Depends(current_subject),
     session: Session = Depends(get_session),
 ) -> list[ApprovalOut]:
-    rows = approvals_store.list_pending(session)
+    _decider(subject, session)
+    rows = [a for a in approvals_store.list_pending(session) if approvals_store.may_decide(subject.roles, a)]
     names = _usernames(session, {a.subject_id for a in rows})
     return [
         ApprovalOut(
@@ -130,13 +138,26 @@ def list_approvals(
     ]
 
 
+def _may_decide(subject: Subject, session: Session, approval_id: str) -> None:
+    from app.db.session import Approval
+
+    _decider(subject, session)
+    row = session.get(Approval, approval_id)
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "approval not found")
+    if not approvals_store.may_decide(subject.roles, row):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "company payments are approved by the Accounts team"
+                            if approvals_store.for_accounts(row) else "only the admin decides this")
+
+
 @router.post("/v1/approvals/{approval_id}/approve", response_model=RequestOut)
 def approve(
     approval_id: str,
-    admin: Subject = Depends(require_admin),
+    admin: Subject = Depends(current_subject),
     session: Session = Depends(get_session),
     body: DecisionIn | None = None,
 ) -> RequestOut:
+    _may_decide(admin, session, approval_id)
     reason = body.reason if body else ""
     row, won = approvals_store.decide(session, approval_id, approve=True, decided_by=admin.id, reason=reason)
     if row is None:
@@ -149,10 +170,11 @@ def approve(
 @router.post("/v1/approvals/{approval_id}/deny", response_model=RequestOut)
 def deny(
     approval_id: str,
-    admin: Subject = Depends(require_admin),
+    admin: Subject = Depends(current_subject),
     session: Session = Depends(get_session),
     body: DecisionIn | None = None,
 ) -> RequestOut:
+    _may_decide(admin, session, approval_id)
     reason = body.reason if body else ""
     row, won = approvals_store.decide(session, approval_id, approve=False, decided_by=admin.id, reason=reason)
     if row is None:

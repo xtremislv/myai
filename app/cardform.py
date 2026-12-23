@@ -47,11 +47,13 @@ def _key(token: str) -> str:
     return f"card:ask:{token}"
 
 
-def ask(user_id: str, scope: str, fields: dict[str, int], site: str, channel: str) -> str:
-    """A new prompt; returns its token."""
+def ask(user_id: str, scope: str, fields: dict[str, int], site: str, channel: str, *, company: bool = False,
+        task: str = "") -> str:
+    """A new prompt; returns its token. company: a work purchase by Accounts, paid with the company's cards
+    (companycards.py) instead of the person's own. task: the inbox task to carry on once it's entered."""
     token = secrets.token_urlsafe(24)
     shortstore.put(_key(token), json.dumps({"user": user_id, "scope": scope, "fields": fields, "site": site,
-                                            "channel": channel}), PROMPT_SECONDS)
+                                            "channel": channel, "company": company, "task": task}), PROMPT_SECONDS)
     return token
 
 
@@ -70,8 +72,18 @@ def _take(token: str, user_id: str) -> dict | None:
     return prompt
 
 
-def saved_cards(session: Session, key: bytes, user_id: str) -> list[dict]:
-    return wallet.listing(session, key, user_id, "card")
+def _store(session: Session, key: bytes, user_id: str, prompt: dict) -> tuple[bytes, str]:
+    """(key, owner) of the cards this prompt may use: the company's for Accounts' work, else the person's own."""
+    if prompt.get("company"):
+        from app import companycards
+
+        return companycards.key(session), companycards.OWNER
+    return key, user_id
+
+
+def saved_cards(session: Session, key: bytes, user_id: str, prompt: dict) -> list[dict]:
+    store_key, owner = _store(session, key, user_id, prompt)
+    return wallet.listing(session, store_key, owner, "card")
 
 
 def enter(session: Session, key: bytes, user_id: str, token: str, *, item_id: str = "", card: dict | None = None,
@@ -84,13 +96,14 @@ def enter(session: Session, key: bytes, user_id: str, token: str, *, item_id: st
     if prompt is None:
         raise CardError("this card form has expired: ask the assistant to carry on and it will ask again")
     fields = {k: int(v) for k, v in prompt["fields"].items()}
+    store_key, owner = _store(session, key, user_id, prompt)
     cvv = re.sub(r"\s", "", cvv or "")
     if "cvv" in fields and not re.fullmatch(r"\d{3,4}", cvv):
         raise CardError("the CVV is the 3 or 4 digits on the back of the card")
     new = None
     if item_id:
         try:
-            kind, data = wallet.get(session, key, user_id, item_id)
+            kind, data = wallet.get(session, store_key, owner, item_id)
         except wallet.WalletError as e:
             raise CardError(str(e)) from None
         if kind != "card":
@@ -125,15 +138,20 @@ def enter(session: Session, key: bytes, user_id: str, token: str, *, item_id: st
     if new is not None and save:
         if not new.get("label"):
             new["label"] = f"Card •••• {new['number'][-4:]}"
-        wallet.add(session, key, user_id, "card", new)
+        wallet.add(session, store_key, owner, "card", new)
         saved = True
     return {**prompt, "saved": saved}
 
 
-ENTERED = ("[The person entered their card through the secure card form{saved}: it was typed into the payment "
+ENTERED = ("[{who} entered {whose} card through the secure card form{saved}: it was typed into the payment "
            "fields on {site}. You don't see it. Read the page and carry on; the final Pay button still needs "
-           "browser_commit (the person confirms it).]")
+           "browser_commit ({confirm}).]")
 
 
 def entered_note(prompt: dict) -> str:
-    return ENTERED.format(site=prompt["site"], saved=" and saved it to their saved details" if prompt["saved"] else "")
+    company = prompt.get("company")
+    return ENTERED.format(
+        site=prompt["site"], who="Accounts" if company else "The person", whose="the company's" if company else "their",
+        saved=(" and saved it to the company's cards" if company else " and saved it to their saved details")
+        if prompt["saved"] else "",
+        confirm="an Accounts member approves it" if company else "the person confirms it")

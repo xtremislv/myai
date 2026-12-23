@@ -116,7 +116,7 @@ def test_fields_are_read_from_the_agents_refs():
 def test_a_new_card_goes_into_the_page_and_is_saved_without_the_cvv(db, fake, client):
     token = _asked_in_the_app()
     form = client.get(f"/v1/card/{token}").json()
-    assert form == {"site": "amazon.in", "fields": list(FIELDS), "channel": "app", "saved": []}
+    assert form == {"site": "amazon.in", "fields": list(FIELDS), "channel": "app", "saved": [], "company": False}
     r = client.post(f"/v1/card/{token}", json={"card": CARD, "cvv": "123", "save": True})
     assert r.status_code == 200 and r.json() == {"site": "amazon.in", "saved": True, "channel": "app"}
     key, fields, values = fake.cards[0]
@@ -163,8 +163,9 @@ def test_someone_elses_card_form_is_not_found(db, fake, client):
 
 
 def test_work_purchases_never_use_personal_cards(db, fake):
-    work = {"subject_id": "alice", "subject_roles": ["account"], "scratchpad": {"department": "account"}}
-    assert "personal cards are never used for work" in tools.ask_person_for_card(work, "number=1")
+    work = {"subject_id": "alice", "subject_roles": ["hr"], "scratchpad": {"department": "hr"}}
+    out = tools.ask_person_for_card(work, "number=1")
+    assert "personal cards are never used for work" in out and "Accounts" in out
 
 
 def test_on_whatsapp_the_card_form_is_a_link_and_the_agent_carries_on(db, fake, client, monkeypatch):
@@ -206,3 +207,98 @@ def test_whatsapp_private_chats_can_pay_and_the_app_has_no_qr_tool():
         channel.reset(t)
     assert {"ask_person_for_card", "browser_commit", "show_payment_qr"} <= on_whatsapp
     assert "ask_person_for_card" in app_private and "show_payment_qr" not in app_private
+
+
+# ---- work: the company's cards, used and approved by Accounts only ----
+def _accounts_client(client, roles=("account",), who="acc1"):
+    from app.api import deps
+
+    app.dependency_overrides[deps.current_subject] = lambda: Subject(who, roles)
+    return client
+
+
+def test_only_accounts_manages_the_company_cards(db, client):
+    from app import companycards
+
+    _accounts_client(client, ("admin",), "root")
+    assert client.get("/v1/company-cards").status_code == 403
+    assert client.post("/v1/company-cards", json={"kind": "card", "data": CARD}).status_code == 403
+    _accounts_client(client)
+    r = client.post("/v1/company-cards", json={"kind": "card", "data": {**CARD, "label": "ICICI corporate"}})
+    assert r.status_code == 201 and r.json()["summary"].startswith("ICICI corporate •••• 1111")
+    assert client.post("/v1/company-cards", json={"kind": "card", "data": {**CARD, "cvv": "123"}}).status_code == 422
+    assert [i["summary"][:15] for i in client.get("/v1/company-cards").json()] == ["ICICI corporate"]
+    with db() as s:
+        assert companycards.listing(s)[0]["kind"] == "card"
+        assert wallet.listing(s, KEY, "alice") == []  # nobody's own saved details
+        assert "4111" not in " ".join(r.encrypted for r in s.query(WalletItem).all())
+
+
+def test_accounts_pays_work_orders_with_the_company_card(db, fake, client):
+    from app import companycards
+    from app.orchestrator.context import browser_request
+
+    with db() as s:
+        corp = companycards.add(s, "card", {**CARD, "label": "ICICI corporate"})
+    fake.open.add("acc1:account")
+    holder: dict = {}
+    t = browser_request.set(holder)
+    try:
+        work = {"subject_id": "acc1", "subject_roles": ["account"], "scratchpad": {"department": "account"}}
+        assert "the company's card form for amazon.in" in tools.ask_person_for_card(work, "number=1001, cvv=1005")
+    finally:
+        browser_request.reset(t)
+    token = holder["card"]["token"]
+    _accounts_client(client)
+    form = client.get(f"/v1/card/{token}").json()
+    assert form["company"] is True and [c["id"] for c in form["saved"]] == [corp]
+    assert client.post(f"/v1/card/{token}", json={"item_id": corp, "cvv": "321"}).status_code == 200
+    assert fake.cards[0][0] == "acc1:account" and fake.cards[0][2]["number"] == "4111111111111111"
+
+
+def test_an_inbox_task_sends_the_card_form_and_carries_on(db, fake, client, monkeypatch):
+    from app import companycards
+    from app.orchestrator.context import work_task
+    from app.reminders import service
+    from app.request_manager import router as rm
+
+    notes, carried = [], []
+    monkeypatch.setattr(service, "notify", lambda session, owner, kind, title, body="": notes.append((owner, title, body)))
+    monkeypatch.setattr(rm, "carry_on_task", lambda task, who, note: carried.append((task, who, note)))
+    with db() as s:
+        corp = companycards.add(s, "card", CARD)
+    fake.open.add("acc1:account")
+    t = work_task.set("task-42")
+    try:
+        work = {"subject_id": "acc1", "subject_roles": ["account"], "scratchpad": {"department": "account"}}
+        out = tools.ask_person_for_card(work, "number=1001, cvv=1005")
+    finally:
+        work_task.reset(t)
+    assert "WAITING FOR PERSON: company card" in out
+    (owner, title, body), = notes
+    assert owner == "acc1" and "amazon.in" in title and "/ui/#card=" in body
+    token = body.split("#card=")[1].split()[0]
+    _accounts_client(client)
+    assert client.post(f"/v1/card/{token}", json={"item_id": corp, "cvv": "321"}).json()["channel"] == "task"
+    (task, who, note), = carried
+    assert task == "task-42" and who == "acc1" and "company's card" in note and "321" not in note
+
+
+def test_company_payments_are_approved_by_accounts_not_the_admin(db, client):
+    from app.db.session import Approval
+    from app.request_manager import approvals
+
+    pay = Approval(department="account", tool="browser_commit")
+    mail = Approval(department="hr", tool="send_mail")
+    assert approvals.may_decide(["account"], pay) and not approvals.may_decide(["admin"], pay)
+    assert approvals.may_decide(["admin"], mail) and not approvals.may_decide(["account"], mail)
+    with db() as s:
+        row = approvals.create(s, department="account", subject_id="acc1", message="order", thread_id="t", mode="single",
+                               tool="browser_commit", tool_args={"label": "Pay"}, checkpoint_thread="cp")
+    _accounts_client(client, ("admin",), "root")
+    assert client.get("/v1/approvals").json() == []
+    assert client.post(f"/v1/approvals/{row.id}/approve").status_code == 403
+    _accounts_client(client, ("hr",), "h1")
+    assert client.get("/v1/approvals").status_code == 403
+    _accounts_client(client)
+    assert [a["id"] for a in client.get("/v1/approvals").json()] == [row.id]

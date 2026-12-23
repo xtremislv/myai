@@ -45,10 +45,13 @@ def overview(
         # The admin sees everyone's request counts; others see their own.
         "activity": _activity(session, since, None if is_admin else subject.id),
     }
+    if is_admin or "account" in roles:
+        from app.request_manager import approvals as approvals_store
+
+        out["pending_approvals"] = sum(
+            1 for a in session.query(Approval).filter(Approval.state == "pending").all()
+            if approvals_store.may_decide(roles, a))
     if is_admin:
-        out["pending_approvals"] = (
-            session.query(func.count()).select_from(Approval).filter(Approval.state == "pending").scalar()
-        )
         out["users"] = session.query(func.count()).select_from(User).scalar()
         out["departments"] = [
             {"name": d.name, "quota_per_min": d.quota_per_min, "tools": d.tools}

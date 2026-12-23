@@ -821,7 +821,7 @@ function recoverScreen() {
 function morePages() {
   return [
     ["overview", "Overview", overviewView, null, "dashboard", "work"],
-    has("admin") && ["approvals", "Approvals", approvalsView, "pending_approvals", "gavel", "work"],
+    has("admin", "account") && ["approvals", "Approvals", approvalsView, "pending_approvals", "gavel", "work"],
     has("admin", "account") && ["inbox", "Accounts inbox", inboxView, "inbox_queued", "inbox", "work"],
     has("admin", "hr", "account") && ["reports", "Reports", reportsView, "open_reports", "bar_chart", "work"],
     has("admin") && ["users", "Users", usersView, null, "group", "work"],
@@ -988,9 +988,9 @@ function shell() {
   ));
   reloadThreads().catch(() => {}).then(() => {
     const card = /^#card=([\w-]{16,64})$/.exec(location.hash);
-    if (card) {  // the link the WhatsApp bot sent (app/cardform.py)
+    if (card) {  // a card form link: from the WhatsApp bot, or an Accounts notification (app/cardform.py)
       history.replaceState(null, "", location.pathname);
-      view.replaceChildren(h("div", { class: "page" }, cardForm(card[1], { fromWhatsApp: true })));
+      view.replaceChildren(h("div", { class: "page" }, cardForm(card[1])));
     } else openChat(newThreadId());
     refreshCounts().then(() => { if (state.token) paint(); });
   });
@@ -2069,7 +2069,48 @@ async function inboxView(refresh) {
       ]),
       "The inbox is empty.",
     )),
+    has("account") && await companyCardsCard(),
   );
+}
+
+// The company's cards for work orders (app/companycards.py): Accounts only. The assistant types a card
+// into the payment page through the card form; each payment then waits for an Accounts approval.
+async function companyCardsCard() {
+  const card = h("div", { class: "card" });
+  const items = await api("/v1/company-cards");
+  const error = errorBox();
+  const fields = h("div", { class: "row wrap" });
+  const inputs = {};
+  fill(fields, WALLET_FORMS.card.map(([name, label, type]) => {
+    const input = h("input", { type: type || "text", autocomplete: "off" });
+    inputs[name] = input;
+    return h("label", null, label, input);
+  }));
+  const redraw = async () => card.replaceWith(await companyCardsCard());
+  fill(card,
+    h("h2", null, "Company cards"),
+    h("p", { class: "muted" }, "Used for work orders only, by the Accounts team. The assistant never sees them: it asks you in a "
+      + "secure card form, which also asks for the CVV (never saved), and every payment waits for an Accounts approval."),
+    items.length
+      ? h("div", { class: "notes" }, items.map((item) => h("div", { class: "card note" },
+        h("div", { class: "row spread" }, h("span", null, h("span", { class: "pill" }, item.kind), " ", item.summary),
+          h("button", { type: "button", class: "danger", onclick: async () => {
+            if (!window.confirm(`Delete ${item.summary}?`)) return;
+            await api(`/v1/company-cards/${item.id}`, { method: "DELETE" });
+            redraw();
+          } }, "Delete")))))
+      : h("div", { class: "empty" }, "No company cards yet."),
+    h("form", {
+      class: "settings",
+      onsubmit: async (event) => {
+        event.preventDefault();
+        error.clear();
+        const data = Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value]));
+        try { await api("/v1/company-cards", { method: "POST", body: { kind: "card", data } }); redraw(); } catch (e) { error.fail(e); }
+      },
+    }, h("h3", null, "Add a card"), error, fields, h("button", { class: "primary", type: "submit" }, "Save")),
+  );
+  return card;
 }
 
 // ---- reports ----
@@ -2620,7 +2661,7 @@ async function whatsappCard() {
 
 // The secure card form (app/cardform.py): a saved card or a new one (saved if they tick it), and the CVV,
 // typed by the server straight into the payment page. Never shown to the assistant or kept in the chat.
-function cardForm(token, { onDone, fromWhatsApp } = {}) {
+function cardForm(token, { onDone } = {}) {
   const box = h("form", { class: "card confirm" }, h("div", { class: "muted" }, "Loading the card form..."));
   const err = errorBox();
   api(`/v1/card/${encodeURIComponent(token)}`).then((form) => {
@@ -2635,7 +2676,8 @@ function cardForm(token, { onDone, fromWhatsApp } = {}) {
     const name = input("Name on card", { autocomplete: "cc-name", maxlength: "80" });
     const expiry = input("Expiry (MM/YY)", { autocomplete: "cc-exp", placeholder: "08/28", maxlength: "5" });
     const save = h("input", { type: "checkbox", checked: true });
-    newFields.append(h("label", { class: "check small" }, save, h("span", null, "Save this card to my saved details (never the CVV)")));
+    newFields.append(h("label", { class: "check small" }, save, h("span", null,
+      form.company ? "Save this card to the company's cards (never the CVV)" : "Save this card to my saved details (never the CVV)")));
     const pick = (id) => () => { choice.value = id; newFields.hidden = !!id; };
     const options = form.saved.length
       ? h("div", { class: "notes" },
@@ -2657,15 +2699,17 @@ function cardForm(token, { onDone, fromWhatsApp } = {}) {
       try {
         const done = await api(`/v1/card/${encodeURIComponent(token)}`, { method: "POST", body });
         box.replaceChildren(h("div", { class: "notice good" },
-          `Card entered on ${done.site}.` + (done.saved ? " Saved to your saved details (without the CVV)." : "")
-          + (fromWhatsApp ? " Go back to WhatsApp: the assistant carries on there and asks before it pays." : "")));
+          `Card entered on ${done.site}.` + (done.saved ? (form.company ? " Saved to the company's cards" : " Saved to your saved details")
+            + " (without the CVV)." : "")
+          + (done.channel === "whatsapp" ? " Go back to WhatsApp: the assistant carries on there and asks before it pays." : "")
+          + (done.channel === "task" ? " The work order carries on by itself; the payment then waits in Approvals." : "")));
         if (onDone) onDone();
       } catch (e) { err.fail(e); submit.disabled = false; }
     };
     box.replaceChildren(
-      h("strong", null, icon("lock"), ` Pay by card on ${form.site}`),
+      h("strong", null, icon("lock"), form.company ? ` Company card for a work order on ${form.site}` : ` Pay by card on ${form.site}`),
       h("p", { class: "small muted" }, "Typed straight into the payment page by TW-ai. The assistant never sees it, and it isn't kept in "
-        + "the chat. Nothing is paid yet: you confirm the final Pay step separately."),
+        + "the chat. Nothing is paid yet: " + (form.company ? "the payment waits for an Accounts approval." : "you confirm the final Pay step separately.")),
       err, options, newFields,
       cvv && h("label", null, "CVV (asked every time, never saved)", cvv),
       h("div", { class: "row" }, submit),

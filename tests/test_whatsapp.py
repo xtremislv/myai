@@ -343,10 +343,25 @@ def test_admins_get_approve_buttons_and_a_button_decides(db, sent, monkeypatch):
 
 
 def test_only_admins_can_decide_by_button(db, sent):
+    from app.request_manager import approvals
+
     _link(db)
-    bot.handle_message({"from": PHONE, "id": "b", "type": "interactive", "phone_id": "PID",
-                        "interactive": {"type": "button_reply", "button_reply": {"id": f"ap:{'a' * 32}:y", "title": "Approve"}}})
-    assert _texts(sent)[-1] == "Only the admin can approve requests."
+    with db() as s:
+        row = approvals.create(s, department="hr", subject_id="adm", message="m", thread_id="t", mode="single",
+                               tool="send_mail", tool_args={}, checkpoint_thread="cp")
+        pay = approvals.create(s, department="account", subject_id="adm", message="m", thread_id="t2", mode="single",
+                               tool="browser_commit", tool_args={}, checkpoint_thread="cp2")
+
+    def tap(approval_id, mid):
+        bot.handle_message({"from": PHONE, "id": mid, "type": "interactive", "phone_id": "PID", "interactive": {
+            "type": "button_reply", "button_reply": {"id": f"ap:{approval_id}:y", "title": "Approve"}}})
+        return _texts(sent)[-1]
+
+    assert tap(row.id, "b1") == "Only the admin can approve requests."
+    assert tap(pay.id, "b2") == "Only the Accounts team can approve company payments."
+    assert tap("a" * 32, "b3") == "That request no longer exists."
+    with db() as s:
+        assert {a.state for a in approvals.list_pending(s)} == {"pending"}
 
 
 def test_work_results_reach_a_requester_who_asked_on_whatsapp(db, sent):

@@ -18,8 +18,9 @@ Read this first after the 2026-12-17 rebuild. Then `docs/recovery/LOG.md` (what 
 - Scouts: TechWiser Instagram runs every 40 min; a round with no YouTube key or no video lookups left is skipped.
 
 ## Since 2026-12-23
-- Live checkout is branch **`whatsapp-otp`** (= `obscura-browser` + OTPs on WhatsApp typed into the page without
-  the model, docs/WHATSAPP.md). Below it, **`obscura-browser`** (= `server-recovery` + Obscura). Agents browse in Obscura first,
+- Live checkout is branch **`payments`** (= `whatsapp-otp` + paying: card form, payment frames, Pay / Cancel and
+  UPI QR on WhatsApp, company cards for Accounts; CLAUDE.md "Payments"). Below it **`whatsapp-otp`** (OTPs on
+  WhatsApp typed into the page without the model, docs/WHATSAPP.md). Below it, **`obscura-browser`** (= `server-recovery` + Obscura). Agents browse in Obscura first,
   Chromium when a page fails there: `docs/OBSCURA.md`. Off switch: `BROWSER_ENGINE=chromium` in `.env` + restart.
 - WhatsApp notifications fail with Meta error 132001 since 2026-12-20 (template not found): item 2 below is urgent.
 

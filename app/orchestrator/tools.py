@@ -1575,9 +1575,14 @@ def ask_person_for_card(state: dict[str, Any], fields: str) -> str:
 
     if (err := _enforce(state, "read", "web", "browse")) is not None:
         return err
-    if (state.get("scratchpad") or {}).get("department"):
-        return ("ERROR: this is a work purchase: personal cards are never used for work. Use the department's "
-                "card (pay_with_department_card).")
+    from app import companycards
+    from app.orchestrator.context import work_task
+
+    department = (state.get("scratchpad") or {}).get("department")
+    company = bool(department)
+    if department and department != companycards.DEPARTMENT:
+        return ("ERROR: this is a work purchase: personal cards are never used for work, and the company's cards are "
+                "used by Accounts only. Stop and tell the person that work orders are placed by the Accounts team.")
     try:
         wanted = cardform.parse_fields(fields)
     except cardform.CardError as e:
@@ -1594,21 +1599,35 @@ def ask_person_for_card(state: dict[str, Any], fields: str) -> str:
         return f"ERROR: no page is open ({type(e).__name__})"
     stop = (" Stop here and end this turn with one short line. When it's entered you'll get a message saying so: "
             "then read the page and carry on. The final Pay button still needs browser_commit.")
+    whose = "the company's" if company else "TW-ai's secure"
     if channel.get() == "whatsapp":
         from app.whatsapp import bot
 
-        token = cardform.ask(owner, scope, wanted, site, "whatsapp")
+        token = cardform.ask(owner, scope, wanted, site, "whatsapp", company=company)
         sent = bot.send_card_link(owner, token, site)
         if sent.startswith("ERROR"):
             return sent
-        return f"The person was sent a link to TW-ai's secure card form for {site}." + stop
+        return f"The person was sent a link to {whose} card form for {site}." + stop
     holder = browser_request.get()
+    if holder is None and company and work_task.get():
+        # An Accounts inbox task: the member who processes it gets the link; the task carries on once it's entered.
+        from app.reminders import service
+        from app.whatsapp import links
+
+        token = cardform.ask(owner, scope, wanted, site, "task", company=True, task=work_task.get())
+        with SessionLocal() as session:
+            service.notify(session, owner, "payment", f"Company card needed on {site}",
+                           f"A work order is at the payment step on {site}. Enter the company card (and its CVV) "
+                           f"here within 10 minutes: {links.base_url()}/ui/#card={token}\nThe order then waits for "
+                           "an Accounts approval before it is paid.")
+        return (f"The Accounts member processing this task was sent the company card form for {site}. Stop here and "
+                "report 'WAITING FOR PERSON: company card'. The task carries on by itself once it's entered.")
     if holder is None:
         return ("Nobody is watching this run live, so the card form can't be shown now. Tell the person what is "
                 "needed; they can ask again in a chat.")
-    token = cardform.ask(owner, scope, wanted, site, "app")
+    token = cardform.ask(owner, scope, wanted, site, "app", company=company)
     holder.update({"scope": scope, "card": {"token": token, "site": site}})
-    return f"The person now sees TW-ai's secure card form for {site} in the chat." + stop
+    return f"The person now sees {whose} card form for {site} in the chat." + stop
 
 
 def product_search(state: dict[str, Any], query: str, site: str = "") -> str:

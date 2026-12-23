@@ -88,6 +88,9 @@ attachment_files: ContextVar[list[dict] | None] = ContextVar("attachment_files",
 # Set by the chat route for a run someone is watching live: a tool fills it in to ask the person
 # to take over the browser (log in, enter an OTP, choose a payment method). None = nobody watching.
 browser_request: ContextVar[dict | None] = ContextVar("browser_request", default=None)
+# Set while an inbox task runs (request_manager.router.execute_task): its id, so a tool that needs the processor
+# (the company card form) can send them a link and the task can carry on afterwards. None otherwise.
+work_task: ContextVar[str | None] = ContextVar("work_task", default=None)
 
 
 # Set by the chat routes to a fresh list: dashboards made during this request (app/dashboards.py)

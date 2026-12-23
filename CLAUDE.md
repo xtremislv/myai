@@ -91,6 +91,14 @@ approvals, NSFW + order-forwarding guards), and OpenTelemetry → Prometheus/Lok
   (stealth, loopback CDP with `OBSCURA_CDP_TOKEN`) and `Browser._act`/`_move` move it to Chromium when a page fails
   there or the person asks (`browser_open(engine=...)`). New page actions go through `_act`; a move never repeats
   the failed step (commits need a new approval). Never log page addresses; Obscura runs with `RUST_LOG=off`.
+- Payments (owner, 2026-12-23): card fields are often in a gateway's frame: `Browser._marks` lists controls of frames
+  with a form (refs from `FRAME_REF_BASE`), `_element` finds them, and a fill passes if the frame's site or the page's
+  is allowed. Cards are entered only through the card form (`ask_person_for_card`, `app/cardform.py`,
+  `routes_card.py`, `Browser.fill_card`): never type a card or CVV with `browser_type`, never store a CVV, never
+  return a value to the model. Work uses the company's cards (`app/companycards.py`, owner `dept:account`, key
+  `system/company-wallet-key`), Accounts members only; `browser_commit` in the account department is approved by
+  Accounts, not the admin (`approvals.may_decide`). On WhatsApp the final click waits for the person's Pay button
+  (`bot._ask_to_pay`), UPI goes through `show_payment_qr`.
 - Mailboxes may be signed in with OAuth (`app/mail/oauth.py`, secret `"auth": "oauth"`): always build
   `MailConfig.from_secret(raw, name=<vault name>)` so refreshed tokens are saved back. App clients are
   `GOOGLE_OAUTH_*` / `MICROSOFT_OAUTH_*` in `.env`.

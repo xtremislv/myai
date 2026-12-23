@@ -53,6 +53,24 @@ def create(
     return row
 
 
+# Payments with the company's cards (owner, 2026-12-23): Accounts adds the cards and Accounts approves each
+# payment, not the admin (CLAUDE.md: a department's financial data is its members' only).
+def for_accounts(approval: Approval) -> bool:
+    return approval.department == "account" and approval.tool == "browser_commit"
+
+
+def may_decide(roles, approval: Approval) -> bool:
+    roles = set(roles or ())
+    return "account" in roles if for_accounts(approval) else "admin" in roles
+
+
+def deciders(session: Session, approval: Approval) -> list:
+    from app.db.session import User
+
+    role = "account" if for_accounts(approval) else "admin"
+    return [u for u in session.query(User).all() if role in (u.roles or []) and not u.disabled]
+
+
 def pending_for_thread(session: Session, checkpoint_thread: str) -> Approval | None:
     return (
         session.query(Approval)

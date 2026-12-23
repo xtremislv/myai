@@ -730,11 +730,14 @@ def _button(session: Session, cfg: cloud.Config, phone: str, user: User, button:
     if not match:
         _send(cfg, phone, "That button has expired.")
         return
+    from app.db.session import Approval
     from app.request_manager import approvals as approvals_store
     from app.request_manager.router import resolve_approval
 
-    if "admin" not in (user.roles or []):
-        _send(cfg, phone, "Only the admin can approve requests.")
+    pending = session.get(Approval, match.group(1))
+    if pending is not None and not approvals_store.may_decide(user.roles, pending):
+        _send(cfg, phone, "Only the Accounts team can approve company payments." if approvals_store.for_accounts(pending)
+              else "Only the admin can approve requests.")
         return
     approve = match.group(2) == "y"
     row, won = approvals_store.decide(session, match.group(1), approve=approve, decided_by=user.id,
@@ -753,9 +756,12 @@ def _button(session: Session, cfg: cloud.Config, phone: str, user: User, button:
 
 
 def approval_requested(session: Session, approval) -> None:
-    """A work request waits for approval: Approve / Reject buttons to each linked admin."""
+    """A work request waits for approval: Approve / Reject buttons to each linked approver (the admins; Accounts
+    members for a payment with the company's card)."""
+    from app.request_manager import approvals as approvals_store
+
     try:
-        admins = [u for u in session.query(User).all() if "admin" in (u.roles or []) and not u.disabled]
+        admins = approvals_store.deciders(session, approval)
         rows = [(u, links.get(session, u.id)) for u in admins]
     except Exception:  # noqa: BLE001 - never fail the request over this
         return

@@ -445,7 +445,8 @@ def test_each_role_sees_only_its_own_counts(api):
 
     accounts = api.client.get("/v1/dashboard", headers=_token("account")).json()
     assert "inbox_queued" in accounts and "open_reports" in accounts
-    assert "pending_approvals" not in accounts and "users" not in accounts
+    # Accounts approves payments with the company's cards (owner, 2026-12-23): their count, not everyone's.
+    assert accounts["pending_approvals"] == 0 and "users" not in accounts
 
     logistics = api.client.get("/v1/dashboard", headers=_token("logistics")).json()
     assert not {"inbox_queued", "open_reports", "pending_approvals", "departments"} & set(logistics)
