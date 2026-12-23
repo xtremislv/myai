@@ -108,4 +108,4 @@ field is subscribed), link the admin's number first (approval buttons go to link
   added and used by Accounts, each payment approved by Accounts (no longer the admin). Checked in Chromium and
   Obscura: card fields, month/year dropdowns, a form inside a cross-site frame (Chromium; Obscura can't fill in
   frames and moves to Chromium) and the QR picture. Not tried against a real payment gateway. Tests 932 passed,
-  13 skipped, lint clean.
+  13 skipped, lint clean. Live since the gateway restart on 2026-12-23 (all services up, readyz ready).
