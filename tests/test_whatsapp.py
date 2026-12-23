@@ -273,7 +273,9 @@ def test_whatsapp_leaves_out_the_persons_own_data_and_person_present_tools():
     assert {"read_file", "write_file", "send_mail", "mail_to_sheet", "fill_saved", "web_research"} & private == set()
     # The browser runs in the background (owner, 2026-11-18): screenshots instead of the live view; no booking/paying.
     assert {"browser_open", "browser_click", "browser_type", "show_person"} <= private
-    assert {"ask_person_to_browse", "browser_commit"} & private == set()
+    assert "ask_person_to_browse" not in private
+    # Paying in private chat (owner, 2026-12-23): browser_commit, confirmed with the person's Pay button.
+    assert "browser_commit" in private
     assert "show_person" not in app_private and "show_person" in research
     assert "ask_person_for_code" in private and "ask_person_for_code" not in app_private
     assert {"web_search", "gadget_search", "set_reminder", "make_dashboard"} <= private - set(WHATSAPP_ONLY_TOOLS) <= app_private
@@ -650,12 +652,13 @@ def test_bookings_on_whatsapp_go_to_the_single_agent():
 # ---- one-time codes (owner, 2026-12-23): the person's reply goes into the page, never to the model ----
 @pytest.fixture
 def code_store(monkeypatch):
+    from app import shortstore
     from app.whatsapp import codes
 
-    monkeypatch.setattr(codes, "_redis", lambda: None)  # this process's memory, never the server's Redis
-    codes._memory.clear()
+    monkeypatch.setattr(shortstore, "_redis", lambda: None)  # this process's memory, never the server's Redis
+    shortstore._memory.clear()
     yield codes
-    codes._memory.clear()
+    shortstore._memory.clear()
 
 
 class _CodeBrowser(_FakeBrowser):
@@ -757,3 +760,74 @@ def test_asking_for_a_code_is_for_whatsapp_and_an_open_page_only(db, sent, code_
     assert "WhatsApp only" in tools.ask_person_for_code(state, 7)
     assert _as_whatsapp(lambda: tools.ask_person_for_code(state, 7)).startswith("ERROR: no page is open")
     assert not code_store.waiting("u1")
+
+
+# ---- paying on WhatsApp (owner, 2026-12-23): Pay / Cancel buttons, the UPI QR code ----
+ORDER = {"ref": 12, "label": "Place your order", "summary": "boAt Airdopes 141, 1 x Rs 1,299, by card"}
+
+
+def _button_msg(button_id: str, mid: str) -> dict:
+    return {"from": PHONE, "id": mid, "type": "interactive", "phone_id": "PID",
+            "interactive": {"type": "button_reply", "button_reply": {"id": button_id, "title": "Pay"}}}
+
+
+def _paused(db, sent, code_store, monkeypatch, args=ORDER):
+    """A WhatsApp run that stopped at browser_commit: returns the Pay button's id and the resumes it led to."""
+    from app.orchestrator import execution
+
+    _link(db)
+    pending = {"tool": "browser_commit", "args": dict(args), "mode": "single"}
+    monkeypatch.setattr(execution, "private_pending", lambda subject, thread, key: pending)
+    resumed: list = []
+
+    def resume(subject, thread, key, *, approved, tool, args, mode, reason=""):
+        resumed.append((approved, tool, args, reason))
+        return "Order placed: #405-1234."
+
+    monkeypatch.setattr(execution, "resume_private", resume)
+    bot.handle_message(_msg("buy the boat airdopes 141", mid="wamid.p0"), runner=lambda *a, **k: execution.PendingAction(
+        tool="browser_commit", args=dict(args), checkpoint_thread="t"))
+    buttons = next(m for m in reversed(sent) if m.get("type") == "interactive")["interactive"]
+    assert "boAt Airdopes 141" in buttons["body"]["text"]
+    ids = [b["reply"]["id"] for b in buttons["action"]["buttons"]]
+    assert [b["reply"]["title"] for b in buttons["action"]["buttons"]] == ["Pay", "Cancel"]
+    return ids, resumed, pending
+
+
+def test_only_the_persons_pay_tap_clicks_pay_and_only_once(db, sent, code_store, monkeypatch):
+    (pay, _cancel), resumed, _ = _paused(db, sent, code_store, monkeypatch)
+    assert not resumed and "go-ahead in the TW-ai app" not in " ".join(_texts(sent))
+    bot.handle_message(_button_msg(pay, "wamid.p1"))
+    assert resumed == [(True, "browser_commit", ORDER, "")] and _texts(sent)[-1] == "Order placed: #405-1234."
+    bot.handle_message(_button_msg(pay, "wamid.p2"))  # the same button again
+    assert len(resumed) == 1 and "expired or was already used" in _texts(sent)[-1]
+
+
+def test_cancel_declines_and_a_changed_step_is_not_clicked(db, sent, code_store, monkeypatch):
+    (pay, cancel), resumed, pending = _paused(db, sent, code_store, monkeypatch)
+    bot.handle_message(_button_msg(cancel, "wamid.p3"))
+    assert resumed == [(False, "browser_commit", ORDER, "the person tapped Cancel")]
+    (pay, _), resumed, pending = _paused(db, sent, code_store, monkeypatch)
+    pending["args"]["summary"] = "boAt Airdopes 141, 5 x Rs 1,299"  # the run now waits on another click
+    bot.handle_message(_button_msg(pay, "wamid.p4"))
+    assert not resumed and "no longer waiting, so nothing was clicked" in _texts(sent)[-1]
+
+
+def test_the_upi_qr_code_is_sent_as_a_picture(db, sent, uploads, monkeypatch):
+    from app.browsing import browser as browser_mod
+    from app.orchestrator import tools
+
+    _link(db)
+    fake = _FakeBrowser()
+    fake.qr = lambda key: b"\x89PNG-QR"
+    monkeypatch.setattr(browser_mod, "browser", lambda: fake)
+    state = {"subject_id": "u1", "subject_roles": ["researcher"], "scratchpad": {}}
+    assert "WhatsApp only" in tools.show_payment_qr(state)
+    fake.open.add("u1:whatsapp")
+    out = _as_whatsapp(lambda: tools.show_payment_qr(state, "Rs 1,299", "Imagine Marketing"))
+    assert out.startswith("The QR code was sent")
+    assert b"\x89PNG-QR" in uploads[-1] and b"image/png" in uploads[-1]
+    caption = next(m for m in sent if m.get("type") == "image")["image"]["caption"]
+    assert caption.startswith("Pay Rs 1,299 to Imagine Marketing by UPI") and "Never share your UPI PIN" in caption
+    fake.qr = lambda key: None
+    assert "no QR code is showing" in _as_whatsapp(lambda: tools.show_payment_qr(state))

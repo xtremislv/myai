@@ -56,6 +56,10 @@ VIDEO_ASK = "What's in this video? If it shows products or gadgets, list each on
 IMAGE_ASK = "What's in this picture? If it shows products or gadgets, name each one and find where to buy it."
 # Reply buttons the assistant offers with show_person (tools.show_person): the button's words are the answer.
 ASK_BUTTON = "ask:"
+# Pay / Cancel under the final page of a personal purchase (owner, 2026-12-23): only that tap clicks Pay.
+PAY_BUTTON = "pay:"
+PAY_RE = re.compile(r"pay:([0-9a-f]{16}):([yn])")
+PAY_SECONDS = 15 * 60
 VOICE_MAX = 12 * 1024 * 1024  # as the app's voice input (routes_voice.MAX_BYTES)
 DOC_MAX = 20 * 1024 * 1024
 NSFW_SAMPLE_CHARS = 4000
@@ -149,33 +153,49 @@ def handle_message(message: dict, *, runner=None) -> None:
             return
         links.touch(session, link)
         cloud.mark_read(cfg, message["id"])
-        if button and not button.startswith(ASK_BUTTON):
+        pay = button.startswith(PAY_BUTTON)
+        if button and not pay and not button.startswith(ASK_BUTTON):
             _button(session, cfg, phone, user, button)
             return
-        if message.get("type") == "text":
-            step = _code_step(cfg, phone, user.id, text)
-            if step is True:
-                return
-            if step:  # the code went in: tell the agent (not the code), as this turn's message
-                text = step
-        heard, images, seen = "", None, ""
-        if message.get("type") in ("audio", "document"):
-            got = _media(session, cfg, phone, link, message)
+        if pay:
+            user_id, thread = user.id, links.thread_id(link)
+        else:
+            got = _prepare(session, cfg, phone, link, user, message, text)
             if got is None:
                 return
-            text, heard = got
-        elif message.get("type") in ("image", "video"):
-            got = _visual(session, cfg, phone, link, message)
-            if got is None:
-                return
-            text, images, seen = got
-        elif message.get("type") not in ("text", "interactive", "button") or not text.strip():
-            _send(cfg, phone, ONLY_TEXT)
-            return
-        elif _command(session, cfg, phone, link, user, text):
-            return
-        user_id, thread = user.id, links.thread_id(link)
+            user_id, thread, text, heard, images, seen = got
+    if pay:  # outside the database session: going on after Pay can take minutes
+        answer_pay(cfg, user_id, thread, phone, button)
+        return
     answer(cfg, user_id, thread, phone, text.strip(), runner=runner, heard=heard, images=images, seen=seen)
+
+
+def _prepare(session: Session, cfg: cloud.Config, phone: str, link, user: User, message: dict, text: str):
+    """(user id, thread, text to answer, words heard, pictures, words seen) for a message, or None when it was dealt
+    with here (a code, a command, a file kept for later, something unreadable)."""
+    if message.get("type") == "text":
+        step = _code_step(cfg, phone, user.id, text)
+        if step is True:
+            return None
+        if step:  # the code went in: tell the agent (not the code), as this turn's message
+            text = step
+    heard, images, seen = "", None, ""
+    if message.get("type") in ("audio", "document"):
+        got = _media(session, cfg, phone, link, message)
+        if got is None:
+            return None
+        text, heard = got
+    elif message.get("type") in ("image", "video"):
+        got = _visual(session, cfg, phone, link, message)
+        if got is None:
+            return None
+        text, images, seen = got
+    elif message.get("type") not in ("text", "interactive", "button") or not text.strip():
+        _send(cfg, phone, ONLY_TEXT)
+        return None
+    elif _command(session, cfg, phone, link, user, text):
+        return None
+    return user.id, links.thread_id(link), text, heard, images, seen
 
 
 # ---- one-time codes (codes.py): the person's reply goes into the page, never to the model ----
@@ -257,6 +277,171 @@ def _enter_code(user_id: str, prompt: dict, code: str) -> str:
     if done == SECRET_NOT_ENTERED:
         return "the page had to be reopened"
     return ""
+
+
+# ---- Pay / Cancel (browser_commit on WhatsApp): the person's own go-ahead, by button ----
+def _wants_pay(out) -> bool:
+    return out.outcome == "confirm" and out.confirm is not None and out.confirm.tool == "browser_commit"
+
+
+def _sig(args: dict) -> str:
+    import hashlib
+    import json
+
+    return hashlib.sha256(json.dumps(args, sort_keys=True, default=str).encode()).hexdigest()[:32]
+
+
+def _subject_and_key(user_id: str):
+    with SessionLocal() as session:
+        user = session.get(User, user_id)
+        return Subject(id=user.id, roles=tuple(user.roles or ())), links.chat_key(session, user_id)
+
+
+def _ask_to_pay(cfg: cloud.Config, user_id: str, thread: str, phone: str, confirm) -> None:
+    """The run waits on browser_commit: a screenshot of the page with what it will do, and Pay / Cancel buttons
+    that work once, for this exact step (PAY_SECONDS)."""
+    import json
+    import secrets
+
+    from app import shortstore
+    from app.browsing import logins
+    from app.browsing.browser import browser
+    from app.orchestrator import execution
+
+    subject, key = _subject_and_key(user_id)
+    pending = execution.private_pending(subject, thread, key)
+    if pending is None or pending["tool"] != "browser_commit":
+        _send(cfg, phone, "That step is no longer waiting. Ask me to carry on.")
+        return
+    nonce = secrets.token_hex(8)
+    shortstore.put(f"wa:pay:{nonce}", json.dumps({"user": user_id, "thread": thread, "sig": _sig(pending["args"])}),
+                   PAY_SECONDS)
+    lines = [str(confirm.details.get(k, "")).strip() for k in ("summary", "label")]
+    caption = (f"*{confirm.title}*\n" + "\n".join(x for x in lines if x))[:900] + (
+        "\n\nCheck the page above. Tap *Pay* to go ahead (the button works once, for 15 minutes), or *Cancel*.")
+    picture = None
+    b = browser()
+    session_key = logins.session_key(user_id, "whatsapp")
+    if b.has(session_key):
+        try:
+            picture = b.call(b.screen, session_key)[0]
+        except Exception:  # noqa: BLE001 - the buttons still go
+            picture = None
+    yes = "Pay" if confirm.purchase else "Go ahead"
+    try:
+        if picture is not None:
+            cloud.send_image(cfg, phone, picture, "The page now")
+        cloud.send_buttons(cfg, phone, caption, [(f"{PAY_BUTTON}{nonce}:y", yes), (f"{PAY_BUTTON}{nonce}:n", "Cancel")])
+    except (cloud.CloudError, Exception) as e:  # noqa: BLE001
+        logger.warning("whatsapp pay buttons failed: %s %s", type(e).__name__, getattr(e, "code", ""))
+        _send(cfg, phone, "I couldn't show the Pay button. Ask me to carry on to try again.")
+
+
+def answer_pay(cfg: cloud.Config, user_id: str, thread: str, phone: str, button: str, *, runner=None) -> None:
+    from app.orchestrator.context import channel, dashboards, shown_on_whatsapp
+
+    tokens = [(var, var.set(value)) for var, value in ((channel, "whatsapp"), (dashboards, None),
+                                                       (shown_on_whatsapp, []))]
+    try:
+        _answer_pay(cfg, user_id, thread, phone, button, runner=runner)
+    finally:
+        for var, token in reversed(tokens):
+            var.reset(token)
+
+
+def _answer_pay(cfg: cloud.Config, user_id: str, thread: str, phone: str, button: str, *, runner=None) -> None:
+    import json
+
+    from app import inflight, shortstore
+    from app.api import routes_chat
+    from app.orchestrator import execution
+    from app.orchestrator.context import dashboards
+
+    match = PAY_RE.fullmatch(button)
+    raw = shortstore.pop(f"wa:pay:{match.group(1)}") if match else None
+    ask = json.loads(raw) if raw else None
+    if ask is None or ask["user"] != user_id or ask["thread"] != thread:
+        _send(cfg, phone, "That button has expired or was already used. Ask me to carry on and I'll show it again.")
+        return
+    approve = match.group(2) == "y"
+    subject, key = _subject_and_key(user_id)
+    pending = execution.private_pending(subject, thread, key)
+    if pending is None or pending["tool"] != "browser_commit" or _sig(pending["args"]) != ask["sig"]:
+        _send(cfg, phone, "That step is no longer waiting, so nothing was clicked.")
+        return
+    try:
+        running = inflight.start(user_id, thread, "", "confirm")
+    except inflight.Busy:
+        _send(cfg, phone, "Still working on your last message: nothing was clicked. Tap again once I've answered.")
+        shortstore.put(f"wa:pay:{match.group(1)}", raw, PAY_SECONDS)
+        return
+    made: list = []
+    dashboards.set(made)
+    ok = False
+    try:
+        with routes_chat._private_slot(subject) as free:
+            if not free:
+                _send(cfg, phone, routes_chat.BUSY_MESSAGE)
+                shortstore.put(f"wa:pay:{match.group(1)}", raw, PAY_SECONDS)
+                ok = True
+                return
+            _send(cfg, phone, "Going ahead…" if approve else "Cancelled: nothing was clicked.")
+            resume = runner or execution.resume_private
+            result = resume(subject, thread, key, approved=approve, tool=pending["tool"], args=pending["args"],
+                            mode=pending["mode"], reason="" if approve else "the person tapped Cancel")
+        out = routes_chat._private_reply(thread, pending["mode"], result)
+        ok = True
+    except execution.StaleApproval:
+        _send(cfg, phone, "That step is no longer waiting, so nothing was clicked.")
+        ok = True
+        return
+    except Exception as e:  # noqa: BLE001 - the type only
+        logger.error("whatsapp pay failed: %s", type(e).__name__)
+        _send(cfg, phone, FAILED)
+        return
+    finally:
+        inflight.finish(running, ok)
+    if _wants_pay(out):
+        _ask_to_pay(cfg, user_id, thread, phone, out.confirm)
+        return
+    deliver(cfg, user_id, phone, _reply_text(out), list(out.dashboards or made))
+
+
+# ---- card payments (app/cardform.py): the card goes in on TW-ai's own page, never through WhatsApp ----
+CARD_LINK = ("To pay on {site}, enter your card here: {url}\n\nYou can pick a saved card or add one (and save it). "
+             "The CVV is asked each time and never saved. It goes straight into the payment page: it isn't sent "
+             "on WhatsApp, and the assistant doesn't see it. The link works for 10 minutes. Never send card "
+             "numbers in this chat.")
+
+
+def send_card_link(user_id: str, token: str, site: str) -> str:
+    """For tools.ask_person_for_card on WhatsApp. "Sent" or an ERROR line for the model."""
+    base = links.base_url()
+    if not base:
+        return "ERROR: card forms need the server's address (PUBLIC_APP_URL), which isn't set."
+    with SessionLocal() as session:
+        cfg = cloud.config(session)
+        link = links.get(session, user_id)
+        if cfg is None or link is None or not link.phone:
+            return "ERROR: this person has no linked WhatsApp number."
+        if not links.in_window(link):
+            return "ERROR: WhatsApp only allows replies within 24 hours of the person's last message."
+        phone = link.phone
+    if not _send(cfg, phone, CARD_LINK.format(site=site, url=f"{base}/ui/#card={token}")):
+        return "ERROR: the message couldn't be sent on WhatsApp."
+    return "Sent"
+
+
+def carry_on(user_id: str, note: str) -> None:
+    """The person finished something on TW-ai's page (the card form): run the WhatsApp agent on with `note` as their
+    message, in the background like any WhatsApp message."""
+    with SessionLocal() as session:
+        cfg = cloud.config(session)
+        link = links.get(session, user_id)
+        if cfg is None or link is None or not link.phone:
+            return
+        thread, phone = links.thread_id(link), link.phone
+    _submit(answer, cfg, user_id, thread, phone, note)
 
 
 def _visual(session: Session, cfg: cloud.Config, phone: str, link, message: dict) -> tuple[str, list, str] | None:
@@ -471,6 +656,9 @@ def _answer(cfg: cloud.Config, user_id: str, thread: str, phone: str, text: str,
         return
     finally:
         inflight.finish(running, ok)
+    if _wants_pay(out):
+        _ask_to_pay(cfg, user_id, thread, phone, out.confirm)
+        return
     note = f'_Heard: "{heard[:300]}{"…" if len(heard) > 300 else ""}"_' if heard else ""
     deliver(cfg, user_id, phone, _reply_text(out), list(out.dashboards or made), note=note)
 
@@ -485,7 +673,7 @@ def whatsapp_mode(mode: str, text: str) -> str:
     return "single" if mode in ("agents", "team") and BOOKING_WORDS.search(text or "") else mode
 
 
-def show(user_id: str, message: str, picture: bytes | None, choices: list[str]) -> str:
+def show(user_id: str, message: str, picture: bytes | None, choices: list[str], mime: str = "image/jpeg") -> str:
     """For tools.show_person: a screenshot (or just the question) and up to three reply buttons, sent to this
     person's linked number while their 24-hour window is open. "Sent" or an ERROR line for the model."""
     with SessionLocal() as session:
@@ -498,7 +686,7 @@ def show(user_id: str, message: str, picture: bytes | None, choices: list[str]) 
         phone = link.phone
     try:
         if picture is not None:
-            cloud.send_image(cfg, phone, picture, message)
+            cloud.send_image(cfg, phone, picture, message, mime=mime)
             if choices:
                 cloud.send_buttons(cfg, phone, "Tap one, or type your answer.",
                                    [(f"{ASK_BUTTON}{n}", c) for n, c in enumerate(choices, 1)])

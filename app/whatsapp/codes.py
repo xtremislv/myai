@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import json
 import re
-import threading
-import time
+
+from app import shortstore
 
 PROMPT_SECONDS = 300
 RECENT_SECONDS = 1800
@@ -25,8 +25,7 @@ _WHOLE = re.compile(r"^[\s*_`\"'.]*([A-Za-z0-9](?:[ -]?[A-Za-z0-9]){3,9})[\s*_`\
 # Or it says it's the code: "otp is 123456", "the code: 4821", "verification code 123-456".
 _SAID = re.compile(r"\b(?:otp|code|pin|passcode)\b\D{0,20}?(\d(?:[ -]?\d){3,9})(?!\d)", re.I)
 
-_memory: dict[str, tuple[float, str]] = {}
-_lock = threading.Lock()
+_set, _pop, _exists = shortstore.put, shortstore.pop, shortstore.exists
 
 
 def code_in(text: str) -> str | None:
@@ -43,53 +42,6 @@ def code_in(text: str) -> str | None:
 
 def _key(kind: str, user_id: str) -> str:
     return f"wa:code:{kind}:{user_id}"
-
-
-def _redis():
-    from app.llm.model_manager import ledger
-
-    return ledger._r()
-
-
-def _set(key: str, value: str, seconds: int) -> None:
-    r = _redis()
-    if r is not None:
-        try:
-            r.set(key, value, ex=seconds)
-            return
-        except Exception:  # noqa: BLE001 - this process's memory instead
-            pass
-    with _lock:
-        _memory[key] = (time.monotonic() + seconds, value)
-
-
-def _pop(key: str) -> str | None:
-    """Get and delete in one step: two workers can't both use the same prompt."""
-    r = _redis()
-    if r is not None:
-        try:
-            pipe = r.pipeline()  # MULTI/EXEC
-            pipe.get(key)
-            pipe.delete(key)
-            value = pipe.execute()[0]
-            return value.decode() if isinstance(value, bytes) else value
-        except Exception:  # noqa: BLE001
-            pass
-    with _lock:
-        until, value = _memory.pop(key, (0.0, None))
-        return value if until > time.monotonic() else None
-
-
-def _exists(key: str) -> bool:
-    r = _redis()
-    if r is not None:
-        try:
-            return bool(r.exists(key))
-        except Exception:  # noqa: BLE001
-            pass
-    with _lock:
-        until, _ = _memory.get(key, (0.0, None))
-        return until > time.monotonic()
 
 
 def ask(user_id: str, ref: int, what: str, site: str, scope: str) -> None:

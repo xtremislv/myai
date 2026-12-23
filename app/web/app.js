@@ -987,7 +987,11 @@ function shell() {
     ),
   ));
   reloadThreads().catch(() => {}).then(() => {
-    openChat(newThreadId());
+    const card = /^#card=([\w-]{16,64})$/.exec(location.hash);
+    if (card) {  // the link the WhatsApp bot sent (app/cardform.py)
+      history.replaceState(null, "", location.pathname);
+      view.replaceChildren(h("div", { class: "page" }, cardForm(card[1], { fromWhatsApp: true })));
+    } else openChat(newThreadId());
     refreshCounts().then(() => { if (state.token) paint(); });
   });
   clearInterval(state.bellPoll);
@@ -1256,7 +1260,10 @@ async function chatView(thread, { reloadThreads, paint, open }) {
   const handover = (b) => {
     if (!b) return;
     if (b.secret) secretBox(b.scope, b.secret);
-    else openBrowser(b.scope, b.reason);
+    else if (b.card) {
+      messages.append(cardForm(b.card.token, { onDone: () => say("I've entered the card, please carry on.") }));
+      toBottom();
+    } else openBrowser(b.scope, b.reason);
   };
 
   const watchRequests = async () => {
@@ -2609,6 +2616,65 @@ async function whatsappCard() {
   );
   fill(card, h("h2", null, "WhatsApp"), intro, error, form, step);
   return card;
+}
+
+// The secure card form (app/cardform.py): a saved card or a new one (saved if they tick it), and the CVV,
+// typed by the server straight into the payment page. Never shown to the assistant or kept in the chat.
+function cardForm(token, { onDone, fromWhatsApp } = {}) {
+  const box = h("form", { class: "card confirm" }, h("div", { class: "muted" }, "Loading the card form..."));
+  const err = errorBox();
+  api(`/v1/card/${encodeURIComponent(token)}`).then((form) => {
+    const choice = { value: form.saved.length ? form.saved[0].id : "" };
+    const newFields = h("div", { class: "row wrap", hidden: !!form.saved.length });
+    const input = (label, attrs) => {
+      const el = h("input", { autocomplete: "off", ...attrs });
+      newFields.append(h("label", null, label, el));
+      return el;
+    };
+    const number = input("Card number", { inputmode: "numeric", autocomplete: "cc-number", maxlength: "23" });
+    const name = input("Name on card", { autocomplete: "cc-name", maxlength: "80" });
+    const expiry = input("Expiry (MM/YY)", { autocomplete: "cc-exp", placeholder: "08/28", maxlength: "5" });
+    const save = h("input", { type: "checkbox", checked: true });
+    newFields.append(h("label", { class: "check small" }, save, h("span", null, "Save this card to my saved details (never the CVV)")));
+    const pick = (id) => () => { choice.value = id; newFields.hidden = !!id; };
+    const options = form.saved.length
+      ? h("div", { class: "notes" },
+        form.saved.map((c, i) => h("label", { class: "check" },
+          h("input", { type: "radio", name: "card", checked: i === 0, onchange: pick(c.id) }), h("span", null, c.summary))),
+        h("label", { class: "check" }, h("input", { type: "radio", name: "card", onchange: pick("") }), h("span", null, "A new card")))
+      : null;
+    const cvv = form.fields.includes("cvv")
+      ? h("input", { type: "password", inputmode: "numeric", autocomplete: "cc-csc", maxlength: "4", "aria-label": "CVV" })
+      : null;
+    const submit = h("button", { class: "primary", type: "submit" }, "Enter card on " + form.site);
+    box.onsubmit = async (event) => {
+      event.preventDefault();
+      err.clear();
+      submit.disabled = true;
+      const body = { cvv: cvv ? cvv.value : "", save: save.checked };
+      if (choice.value) body.item_id = choice.value;
+      else body.card = { number: number.value, name: name.value, expiry: expiry.value };
+      try {
+        const done = await api(`/v1/card/${encodeURIComponent(token)}`, { method: "POST", body });
+        box.replaceChildren(h("div", { class: "notice good" },
+          `Card entered on ${done.site}.` + (done.saved ? " Saved to your saved details (without the CVV)." : "")
+          + (fromWhatsApp ? " Go back to WhatsApp: the assistant carries on there and asks before it pays." : "")));
+        if (onDone) onDone();
+      } catch (e) { err.fail(e); submit.disabled = false; }
+    };
+    box.replaceChildren(
+      h("strong", null, icon("lock"), ` Pay by card on ${form.site}`),
+      h("p", { class: "small muted" }, "Typed straight into the payment page by TW-ai. The assistant never sees it, and it isn't kept in "
+        + "the chat. Nothing is paid yet: you confirm the final Pay step separately."),
+      err, options, newFields,
+      cvv && h("label", null, "CVV (asked every time, never saved)", cvv),
+      h("div", { class: "row" }, submit),
+    );
+    (cvv && form.saved.length ? cvv : form.saved.length ? submit : number).focus();
+  }).catch((e) => {
+    box.replaceChildren(h("div", { class: "notice error" }, e.message || "This card form has expired."));
+  });
+  return box;
 }
 
 async function walletCard() {

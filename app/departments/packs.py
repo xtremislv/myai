@@ -72,7 +72,7 @@ TEMPLATE_TOOLS = ("list_templates", "read_template", "create_from_template", "sa
 # mailbox (personal category only), files, reminders and templates, and personal shopping:
 # browser_commit places an order only after the person confirms it themselves. No company data.
 # The person's own saved logins, cards, UPI IDs and addresses: private chat only (owner, 2026-11-03).
-WALLET_TOOLS = ("list_saved_details", "fill_saved", "ask_person_for_secret")
+WALLET_TOOLS = ("list_saved_details", "fill_saved", "ask_person_for_secret", "ask_person_for_card")
 PRIVATE_TOOLS = (
     *LOOKUP_TOOLS, *BROWSE_TOOLS, "browser_commit", *MAIL_TOOLS, *FILE_TOOLS, *REMINDER_TOOLS, *TEMPLATE_TOOLS,
     *WALLET_TOOLS, *DATA_TOOLS, "more_tools",
@@ -86,14 +86,17 @@ WHATSAPP_MAIL_TOOLS = tuple(t for t in MAIL_TOOLS if t not in ("send_mail", "mai
 PERSON_PRESENT_TOOLS = ("ask_person_to_browse", "ask_person_for_secret", "fill_saved", "list_saved_details")
 # The browser on WhatsApp (owner, 2026-11-18): it runs in the background in a session of its own (scope
 # "whatsapp": no saved logins, which are locked with the person's own key, and nothing kept), and the person
-# sees it through screenshots (show_person) instead of the live view. browser_commit (booking, paying)
-# stays in the app, where the person confirms it.
+# sees it through screenshots (show_person) instead of the live view. browser_commit (booking, paying): in
+# private chat since 2026-12-23, confirmed with the bot's Pay / Cancel buttons (bot._ask_to_pay).
 # ask_person_for_code (owner, 2026-12-23): the person's reply is typed into the page by the bot, never seen by the
 # model (app/whatsapp/codes.py).
-WHATSAPP_ONLY_TOOLS = ("show_person", "ask_person_for_code")  # given only on WhatsApp (tools.tools_for), never in the app
+WHATSAPP_ONLY_TOOLS = ("show_person", "ask_person_for_code", "show_payment_qr")  # given only on WhatsApp (tools.tools_for), never in the app
 WHATSAPP_BROWSE_TOOLS = (*(t for t in BROWSE_TOOLS if t not in PERSON_PRESENT_TOOLS), *WHATSAPP_ONLY_TOOLS)
 WHATSAPP_PRIVATE_TOOLS = (  # web_research is left out: in private chat it saves its sheet to My files
     *(t for t in LOOKUP_TOOLS if t != "web_research"), *WHATSAPP_BROWSE_TOOLS, *WHATSAPP_MAIL_TOOLS,
+    # Paying (owner, 2026-12-23): the card through TW-ai's own card form (a link), the final click confirmed by the
+    # person's Pay button, UPI by the page's QR code (show_payment_qr).
+    "ask_person_for_card", "browser_commit",
     *REMINDER_TOOLS, "run_python", "make_dashboard", "job_status", "more_tools",
 )
 # Tools that need a person's go-ahead in every department and in private chat (where the person

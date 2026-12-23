@@ -136,7 +136,7 @@ SPECIALISTS: dict[str, Specialist] = {
             tools=(
                 "browser_open", "browser_read", "browser_click", "browser_type", "browser_select",
                 "browser_scroll", "browser_back", "fetch_page", "scrape_page", "web_search",
-                "show_person", "ask_person_for_code",  # WhatsApp only (tools_for leaves them out in the app)
+                "show_person", "ask_person_for_code", "show_payment_qr",  # WhatsApp only (tools_for leaves them out in the app)
             ),
             max_rounds=10,
             prompt=(
@@ -260,7 +260,7 @@ SPECIALISTS: dict[str, Specialist] = {
                 "browser_read", "browser_click", "browser_type", "browser_select", "browser_scroll",
                 "browser_back", "ask_person_to_browse", "browser_commit", "set_reminder",
                 "list_saved_details", "fill_saved", "ask_person_for_secret", "show_person",
-                "ask_person_for_code",
+                "ask_person_for_code", "ask_person_for_card", "show_payment_qr",
             ),
             max_rounds=16,
             prompt=(
@@ -279,9 +279,12 @@ SPECIALISTS: dict[str, Specialist] = {
                 "report 'NEED INFO: delivery pincode'), open the cart and "
                 "proceed to checkout. Sign in with the person's saved login (list_saved_details, then "
                 "fill_saved for username and password, then click the sign-in button). Fill the address "
-                "and payment the same way from saved details. For a value that isn't saved, a CVV or an "
-                "OTP, call ask_person_for_secret on that exact field and stop, reporting 'WAITING FOR "
-                "PERSON:'. If no saved login fits, or the site signs in with an OTP, call ask_person_to_browse "
+                "the same way from saved details. To pay by card, find the card fields (often inside the payment "
+                "gateway's frame, refs 1000 and up) and call ask_person_for_card with their refs (the person picks "
+                "a saved card or types one, with the CVV, in a secure form); on WhatsApp, for UPI choose UPI / QR "
+                "and call show_payment_qr. For another value that isn't saved, or an OTP, call ask_person_for_secret "
+                "(on WhatsApp: ask_person_for_code for an OTP) on that exact field. Then stop, reporting 'WAITING "
+                "FOR PERSON:'. If no saved login fits, or the site signs in with an OTP, call ask_person_to_browse "
                 "('Sign in to <site> in the live browser, then tell me to carry on') and stop, reporting "
                 "'WAITING FOR PERSON: sign in'. For CAPTCHAs or app approvals use ask_person_to_browse too. "
                 "Never click Empty cart, Remove or Delete unless the task says so. When the task says "
@@ -523,7 +526,7 @@ def _unfinished_order(name: str, state: dict[str, Any], own: list[dict[str, Any]
         return False
     called = {tc["function"]["name"] for m in own if m.get("role") == "assistant" for tc in m.get("tool_calls") or []}
     stopped_for_person = called & {"browser_commit", "ask_person_to_browse", "ask_person_for_secret", "show_person",
-                                   "ask_person_for_code"}
+                                   "ask_person_for_code", "ask_person_for_card", "show_payment_qr"}
     return bool(called & {"browser_open", "browser_click"}) and not stopped_for_person
 
 

@@ -136,7 +136,7 @@ def upload_media(cfg: Config, data: bytes, mime: str, filename: str) -> str:
 
 def send_image(cfg: Config, to: str, data: bytes, caption: str = "", mime: str = "image/jpeg") -> dict[str, Any]:
     caption = caption if len(caption) <= CAPTION_LIMIT else caption[:CAPTION_LIMIT - 1] + "…"
-    media_id = upload_media(cfg, data, mime, "screenshot.jpg" if mime == "image/jpeg" else "picture")
+    media_id = upload_media(cfg, data, mime, "screenshot.jpg" if mime == "image/jpeg" else "qr.png" if mime == "image/png" else "picture")
     return _post(cfg, {"to": to, "type": "image", "image": {"id": media_id, **({"caption": caption} if caption else {})}})
 
 

@@ -104,10 +104,16 @@ def _site_of(url: str) -> str:
 HUMAN_KEYS = {"Enter", "Tab", "Backspace", "Escape", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Delete"}
 CALL_TIMEOUT_S = 75
 MAX_ELEMENTS = 60
+# Controls inside frames (Browser._marks): a payment gateway's card form is usually one.
+FRAME_REF_BASE = 1000
+MAX_FRAMES = 6
+FRAME_CONTROLS = 40
 PAGE_TEXT_CHARS = 6000
 
 _MARK_JS = r"""
-(maxCount) => {
+(arg) => {
+  // [maxCount, first ref - 1]: a frame's refs start at FRAME_REF_BASE * its number (Browser._marks).
+  const [maxCount, start] = Array.isArray(arg) ? arg : [arg, 0];
   const SENSITIVE = /(password|passwd|card|cc-|cvv|cvc|security code|expiry|exp-|iban|account.?number|routing|otp|one-time|pin\b|ssn|aadhaar|pan\b|upi)/i;
   const sel = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=tab],' +
               '[role=checkbox],[role=radio],[role=option],[role=menuitem],[role=combobox],[contenteditable=true]';
@@ -121,7 +127,7 @@ _MARK_JS = r"""
     if (/back|arrow-left|chevron-left/.test(hint)) return '← back';
     return el.querySelector('svg,img,i') ? '(icon)' : '';
   };
-  const out = []; let i = 0;
+  const out = []; let i = start;
   for (const el of document.querySelectorAll(sel)) {
     if (el.type === 'hidden') continue;
     // Disabled buttons stay in the list, marked: "Add to cart" is often disabled until the page
@@ -147,7 +153,7 @@ _MARK_JS = r"""
     out.push({ref: i, tag, kind: el.getAttribute('type') || el.getAttribute('role') || '', label, value, options,
               href: tag === 'a' ? (el.href || '').slice(0, 100) : '', off,
               inView: r.bottom > 0 && r.top < innerHeight});
-    if (i >= maxCount) break;
+    if (i - start >= maxCount) break;
   }
   return out;
 }
@@ -559,7 +565,7 @@ class Browser:
         await _pass_challenge(page)
 
     async def _snapshot(self, page, note: str = "") -> str:
-        elements = await page.evaluate(_MARK_JS, 150)
+        elements = await self._marks(page)
         try:
             popup = await page.evaluate(_OVERLAY_JS)
         except Exception:  # noqa: BLE001 - a page mid-navigation: no popup note this time
@@ -572,7 +578,9 @@ class Browser:
             " return h > 0 ? scrollY / h : 0 }"
         )
         text = text_from(text, ratio)
-        visible = [e for e in elements if e["inView"]] + [e for e in elements if not e["inView"]]
+        # A frame's form first (a gateway's card form over the page), then what is in view, then the rest.
+        visible = ([e for e in elements if e.get("frame") and e["inView"]]
+                   + [e for e in elements if not e.get("frame") and e["inView"]] + [e for e in elements if not e["inView"]])
         lines = []
         for e in visible[:MAX_ELEMENTS]:
             kind = e["tag"] + (f"[{e['kind']}]" if e["kind"] else "")
@@ -587,7 +595,9 @@ class Browser:
                 line += " (disabled: the page needs something first, e.g. a delivery pincode or a size)"
             if not e["inView"]:
                 line += " (below)"
-            if popup and e["ref"] not in on_top:
+            if e.get("frame"):
+                line += f" (in the {e['frame']} frame)"
+            elif popup and e["ref"] not in on_top:
                 line += " (behind the popup)"
             lines.append(line)
         more = f"\n…and {len(elements) - MAX_ELEMENTS} more controls (scroll to see them)" if len(elements) > MAX_ELEMENTS else ""
@@ -603,11 +613,48 @@ class Browser:
             + "CONTROLS (use the [number] as ref):\n" + ("\n".join(lines) or "(none)") + more
         )
 
+    async def _marks(self, page, limit: int = 150) -> list[dict]:
+        """The page's controls, then those inside its visible frames (a payment gateway's card form is usually
+        a frame from razorpay.com, payu.in...): each frame's refs start at FRAME_REF_BASE * its number, and its
+        controls say which site's frame they are in."""
+        elements = await page.evaluate(_MARK_JS, [limit, 0])
+        n = 0
+        for frame in page.frames[1:]:
+            if n >= MAX_FRAMES:
+                break
+            try:
+                if frame.is_detached() or not frame.url.startswith(("http://", "https://")):
+                    continue
+                box = await (await frame.frame_element()).bounding_box()
+                if not box or box["width"] < 20 or box["height"] < 20:
+                    continue
+                found = await frame.evaluate(_MARK_JS, [FRAME_CONTROLS, FRAME_REF_BASE * (n + 1)])
+            except Exception:  # noqa: BLE001 - a frame that went away or can't be read: skip it
+                continue
+            if not any(e["tag"] in ("input", "textarea", "select") for e in found):
+                continue  # only frames with a form (payment, sign-in), not ads or videos
+            n += 1
+            site = _site_of(frame.url)
+            for e in found:
+                e["frame"] = site
+            elements += found
+        return elements
+
     async def _element(self, page, ref: int):
-        handle = await page.query_selector(f'[data-ai-ref="{int(ref)}"]')
-        if handle is None:
-            raise BrowserError(f"there is no control [{ref}] on the page now; read the page again")
-        return handle, await handle.evaluate(_INFO_JS)
+        """The control [ref] and its info; info["frame_url"] is set when it is inside a frame."""
+        selector = f'[data-ai-ref="{int(ref)}"]'
+        frames = [page.main_frame] if int(ref) < FRAME_REF_BASE else page.frames[1:]
+        for frame in frames:
+            try:
+                handle = await frame.query_selector(selector)
+            except Exception:  # noqa: BLE001 - a frame that went away
+                continue
+            if handle is not None:
+                info = await handle.evaluate(_INFO_JS)
+                if frame is not page.main_frame:
+                    info["frame_url"] = frame.url
+                return handle, info
+        raise BrowserError(f"there is no control [{ref}] on the page now; read the page again")
 
     async def open(self, key: str, url: str, engine: str = "") -> str:
         """Open `url`. engine: "" = the session's engine; "chromium"/"obscura" = move the session there first
@@ -772,10 +819,12 @@ class Browser:
         secret: a code the person sent (an OTP): the field is marked so snapshots show it only as "(filled)",
         a row of one-digit boxes is typed across, and only SECRET_FILLED / SECRET_NOT_ENTERED come back."""
         async def body(s: _Session) -> str:
-            why = page_ok(s.page.url)
+            handle, info = await self._element(s.page, ref)
+            # In a frame (a gateway's card form), the frame's site may allow it; otherwise the page's must.
+            frame_url = info.get("frame_url")
+            why = None if frame_url and page_ok(frame_url) is None else page_ok(s.page.url)
             if why:
                 raise BrowserError(f"not filled: {why}")
-            handle, info = await self._element(s.page, ref)
             if info["tag"] not in ("input", "textarea") and info.get("role") not in ("textbox", "combobox"):
                 raise BrowserError(f"[{ref}] is not a text field")
             if secret:
@@ -810,6 +859,58 @@ class Browser:
             return SECRET_NOT_ENTERED
 
         return await self._act(key, body, after=not_entered if secret else None)
+
+    async def fill_card(self, key: str, fields: dict, values: dict, page_ok) -> str:
+        """Type a card into the page's fields at once: fields = {"number": ref, "name": ref, "expiry": ref,
+        "expiry_month": ref, "expiry_year": ref, "cvv": ref}, values the same names (app/cardform.py). Every
+        field is checked like fill_value (the frame's site or the page's) and marked secret; dropdowns (month,
+        year) get the matching option. Returns SECRET_FILLED or SECRET_NOT_ENTERED; never a value or a snapshot."""
+        async def body(s: _Session) -> str:
+            found = []
+            for name, ref in fields.items():  # check every field before typing any
+                handle, info = await self._element(s.page, int(ref))
+                frame_url = info.get("frame_url")
+                why = None if frame_url and page_ok(frame_url) is None else page_ok(s.page.url)
+                if why:
+                    raise BrowserError(f"not filled: {why}")
+                if info["tag"] not in ("input", "textarea", "select") and info.get("role") not in ("textbox", "combobox"):
+                    raise BrowserError(f"the {name} field [{ref}] is not a text field or a dropdown")
+                found.append((name, handle, info))
+            for name, handle, info in found:
+                value = values[name]
+                if info["tag"] == "select":
+                    choices = [value, value.lstrip("0"), "20" + value if len(value) == 2 and name.endswith("year") else value]
+                    for choice in dict.fromkeys(choices):
+                        try:
+                            await handle.select_option(value=choice, timeout=3_000)
+                            break
+                        except Exception:  # noqa: BLE001
+                            try:
+                                await handle.select_option(label=choice, timeout=3_000)
+                                break
+                            except Exception:  # noqa: BLE001
+                                continue
+                    else:
+                        raise BrowserError(f"the {name} dropdown has no matching option")
+                    continue
+                await handle.evaluate(_SECRET_JS)
+                try:
+                    await handle.fill(value, timeout=10_000)
+                except Exception:  # noqa: BLE001
+                    try:
+                        await handle.click()
+                        await s.page.keyboard.type(value, delay=40)
+                    except Exception:  # noqa: BLE001
+                        if s.engine == "obscura":
+                            raise _Moved("error") from None
+                        raise BrowserError(f"could not fill the {name} field") from None
+            await asyncio.sleep(0.5)
+            return SECRET_FILLED
+
+        async def not_entered(_page, _note) -> str:
+            return SECRET_NOT_ENTERED
+
+        return await self._act(key, body, after=not_entered)
 
     # ---- saved logins and the person's live view (app/api/routes_browser.py) ----
     def has(self, key: str) -> bool:
@@ -861,6 +962,43 @@ class Browser:
             return await shot(s.page)
 
         return await self._act(key, body, after=shot)
+
+    async def qr(self, key: str) -> bytes | None:
+        """A PNG of the payment QR code on the page or in one of its frames (the largest square picture, canvas or
+        SVG of 100 px or more in view), or None. For the person to pay from their own UPI app (tools.show_payment_qr)."""
+        async def find(page):
+            best, best_size = None, 0
+            for frame in page.frames:
+                try:
+                    handles = await frame.query_selector_all("img, canvas, svg")
+                except Exception:  # noqa: BLE001
+                    continue
+                for handle in handles[:200]:
+                    try:
+                        box = await handle.bounding_box()
+                    except Exception:  # noqa: BLE001
+                        continue
+                    if not box or min(box["width"], box["height"]) < 100:
+                        continue
+                    if abs(box["width"] - box["height"]) > 0.15 * max(box["width"], box["height"]):
+                        continue  # a QR code is square
+                    size = box["width"] * box["height"]
+                    if size > best_size:
+                        best, best_size = handle, size
+            if best is None:
+                return None
+            try:
+                return await best.screenshot(type="png", timeout=10_000)
+            except Exception:  # noqa: BLE001
+                return None
+
+        async def body(s: _Session):
+            return await find(s.page)
+
+        async def after(page, _note):
+            return await find(page)
+
+        return await self._act(key, body, after=after)
 
     async def human(self, key: str, action: str, x: int = 0, y: int = 0, text: str = "", url: str = "") -> str:
         """An action by the person in the live view. Nothing they type is logged or returned. In Obscura, a

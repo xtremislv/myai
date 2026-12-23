@@ -1562,6 +1562,55 @@ def ask_person_for_code(state: dict[str, Any], ref: int, what: str = "the one-ti
             "page's Verify/Continue button if it has one).")
 
 
+def ask_person_for_card(state: dict[str, Any], fields: str) -> str:
+    """Ask the person to pay by card on this page through TW-ai's secure card form (app/cardform.py): they pick a
+    saved card or type one (and may save it), plus the CVV; the server types it into the payment fields. You never
+    see it. fields = the page's refs, e.g. "number=1001, name=1002, expiry=1003, cvv=1004" (expiry_month and
+    expiry_year for two boxes or dropdowns)."""
+    from app import cardform
+    from app.browsing import logins
+    from app.browsing.browser import browser
+    from app.orchestrator.context import browser_request, channel
+    from app.wallet import site_of
+
+    if (err := _enforce(state, "read", "web", "browse")) is not None:
+        return err
+    if (state.get("scratchpad") or {}).get("department"):
+        return ("ERROR: this is a work purchase: personal cards are never used for work. Use the department's "
+                "card (pay_with_department_card).")
+    try:
+        wanted = cardform.parse_fields(fields)
+    except cardform.CardError as e:
+        return f"ERROR: {e}"
+    scope, _ = _browser_scope(state)
+    owner = _subject(state).id
+    b = browser()
+    key = logins.session_key(owner, scope)
+    if not b.has(key):
+        return "ERROR: no page is open. Open the payment page first."
+    try:
+        site = site_of(b.call(b.url_of, key))
+    except Exception as e:  # noqa: BLE001
+        return f"ERROR: no page is open ({type(e).__name__})"
+    stop = (" Stop here and end this turn with one short line. When it's entered you'll get a message saying so: "
+            "then read the page and carry on. The final Pay button still needs browser_commit.")
+    if channel.get() == "whatsapp":
+        from app.whatsapp import bot
+
+        token = cardform.ask(owner, scope, wanted, site, "whatsapp")
+        sent = bot.send_card_link(owner, token, site)
+        if sent.startswith("ERROR"):
+            return sent
+        return f"The person was sent a link to TW-ai's secure card form for {site}." + stop
+    holder = browser_request.get()
+    if holder is None:
+        return ("Nobody is watching this run live, so the card form can't be shown now. Tell the person what is "
+                "needed; they can ask again in a chat.")
+    token = cardform.ask(owner, scope, wanted, site, "app")
+    holder.update({"scope": scope, "card": {"token": token, "site": site}})
+    return f"The person now sees TW-ai's secure card form for {site} in the chat." + stop
+
+
 def product_search(state: dict[str, Any], query: str, site: str = "") -> str:
     """Products on shopping sites (Amazon, Flipkart; or site=croma / reliancedigital / all)."""
     if (err := _enforce(state, "read", "web", "search")) is not None:
@@ -2418,6 +2467,43 @@ def show_person(state: dict[str, Any], message: str, options: str = "", screensh
             "next message: carry on from there.")
 
 
+def show_payment_qr(state: dict[str, Any], amount: str = "", payee: str = "") -> str:
+    """WhatsApp only: send the person the UPI QR code the payment page shows, so they pay from their own UPI app.
+    amount/payee: what the page says, for the caption."""
+    from app.browsing import logins
+    from app.browsing.browser import browser
+    from app.orchestrator.context import channel, shown_on_whatsapp
+
+    if (err := _enforce(state, "read", "web", "browse")) is not None:
+        return err
+    shown = shown_on_whatsapp.get()
+    if channel.get() != "whatsapp" or shown is None:
+        return "ERROR: show_payment_qr works on WhatsApp only. In the app, ask_person_to_browse shows the page."
+    b = browser()
+    key = logins.session_key(_subject(state).id, _browser_scope(state)[0])
+    if not b.has(key):
+        return "ERROR: no page is open."
+    try:
+        picture = b.call(b.qr, key)
+    except Exception as e:  # noqa: BLE001
+        return f"ERROR: couldn't read the page ({type(e).__name__})."
+    if not picture:
+        return ("ERROR: no QR code is showing. Choose UPI / 'Pay by QR' on the page first (click 'Show QR' or "
+                "'Generate QR' if there is one), then call this again; or send a screenshot with show_person.")
+    what = " ".join(x for x in (str(amount or "").strip()[:30], f"to {str(payee).strip()[:60]}" if payee else "") if x)
+    caption = (f"Pay {what} by UPI: " if what else "Pay by UPI: ") + (
+        "scan this QR in your UPI app (GPay, PhonePe, Paytm: Scan > upload from gallery works too), check the name "
+        "and amount there, and approve with your UPI PIN. Reply 'paid' when done. Never share your UPI PIN.")
+    from app.whatsapp import bot
+
+    sent = bot.show(_subject(state).id, caption, picture, [], mime="image/png")
+    if sent.startswith("ERROR"):
+        return sent
+    shown.append(caption)
+    return ("The QR code was sent to the person on WhatsApp. Stop here with one short line. When they say it's paid, "
+            "read the page to check the payment went through (pages often move on by themselves), and tell them.")
+
+
 def browser_open(state: dict[str, Any], url: str, engine: str = "") -> str:
     """engine: "" (the default: the fast browser first, Chromium by itself when a page fails there), or
     "chromium" / "obscura" when the person asks for one (kept for this conversation's browser)."""
@@ -2735,6 +2821,8 @@ TOOLS: dict[str, Callable[..., Any]] = {
     "ask_person_for_secret": ask_person_for_secret,
     "show_person": show_person,
     "ask_person_for_code": ask_person_for_code,
+    "show_payment_qr": show_payment_qr,
+    "ask_person_for_card": ask_person_for_card,
     "browser_open": browser_open,
     "browser_read": browser_read,
     "browser_click": browser_click,
@@ -2898,6 +2986,14 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
                             "anything you can't do with saved details). Then stop and tell them what to do.",
     "list_saved_details": "The person's saved logins, cards, UPI IDs and addresses (masked) with their ids. "
                           "kind: login, card, upi or address.",
+    "ask_person_for_card": "To pay by card (personal purchases): when the payment form shows its card fields (they "
+                           "may be inside a payment gateway's frame, refs 1000 and up), call this with their refs, "
+                           "e.g. 'number=1001, name=1002, expiry=1003, cvv=1004' (expiry_month/expiry_year for two "
+                           "boxes or dropdowns). The person picks a saved card or types one in TW-ai's secure form "
+                           "(on WhatsApp they get a link), with the CVV; you never see it. Never ask for card numbers "
+                           "or a CVV in the chat, and never type them. Then stop and wait.",
+    "show_payment_qr": "WhatsApp: when the payment page shows a UPI QR code, send it to the person to pay from their "
+                       "own UPI app (they approve with their PIN there). Choose UPI / QR on the page first. Then stop.",
     "ask_person_for_code": "WhatsApp: when a page asks for a one-time code (OTP, verification code) the site sent "
                            "the person, ask them for it here: ref = the code field (the first box if there is "
                            "one box per digit), what = e.g. 'the 6-digit OTP Amazon sent by SMS'. Their reply is "
