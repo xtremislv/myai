@@ -99,4 +99,4 @@ field is subscribed), link the admin's number first (approval buttons go to link
   model, history or logs (`app/whatsapp/codes.py`, docs/WHATSAPP.md). The app's secure box now also marks the field
   so snapshots show "(filled)". Checked in real Chromium and Obscura: a code field and a row of six one-digit boxes
   are filled and the agent sees only "(filled)" (Obscura has no `maxLength` property: the attribute is read). Branch
-  `whatsapp-otp`, now the live checkout. Tests 916 passed, 13 skipped, lint clean.
+  `whatsapp-otp`, checked out on the server; it runs once the gateway is restarted (not done yet). Tests 916 passed, 13 skipped, lint clean.

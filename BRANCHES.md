@@ -27,7 +27,7 @@ fast-forward as long as nothing new lands on `server-native-setup` first.
 | `claude-api-migration` | `android-app` @ cefbdbc | Claude as the model (`LLM_PROVIDER=anthropic`), install/migrate scripts for an 8 vCPU / 16 GB no-GPU Ubuntu server | Live on the Claude server since 2026-11-17 |
 | `server-recovery` | `claude-api-migration` @ 4a767dc | Rebuild after the server lost its disk: `docs/recovery/LOG.md` | Live checkout since 2026-12-17 |
 | `obscura-browser` | `server-recovery` @ 3c52fbe | Agents' browser: Obscura first, Chromium fallback (`docs/OBSCURA.md`) | Live 2026-12-23 |
-| `whatsapp-otp` | `obscura-browser` @ eece1f8 | One-time codes on WhatsApp typed into the page without the model (`docs/WHATSAPP.md`) | Live checkout since 2026-12-23 |
+| `whatsapp-otp` | `obscura-browser` @ eece1f8 | One-time codes on WhatsApp typed into the page without the model (`docs/WHATSAPP.md`) | Checked out 2026-12-23; live after a gateway restart |
 | `whatsapp-bot` | `claude-api-migration` @ cdcd0e6 | The assistant on WhatsApp (Cloud API): `docs/WHATSAPP.md` | New 2026-11-17 |
 
 ## `whatsapp-bot` (2026-11-17): what changed
