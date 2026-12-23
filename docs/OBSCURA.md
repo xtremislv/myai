@@ -43,6 +43,21 @@ one is lost, the person signs in again in the live view.
 Request interception covered documents, images, scripts and websockets; a page's `fetch` and websocket to
 127.0.0.1 were refused. Memory: ~190 MB for the server and two idle workers.
 
+## Sweep of 61 sites (2026-12-23, each engine alone, one run from this server)
+Content checked, not just a page loading (text, controls, ₹ prices, no block page).
+- Usable: Chromium 34, Obscura 33, **either one 43** (what the fallback gives).
+- Chromium refused or failed, Obscura opened it with real content: Croma, Myntra, Nykaa, Pepperfry, MakeMyTrip,
+  redBus, IndiGo, Zomato, DuckDuckGo. (Myntra, MakeMyTrip, redBus, Zomato reset Chromium with
+  ERR_HTTP2_PROTOCOL_ERROR; Croma and Pepperfry answer it 403.)
+- Reach the site but no results: Reliance Digital and JioMart (the sites' own "Oops"/"couldn't find the page"),
+  Meesho (products in the text, almost no clickable controls).
+- Blocked in both: Ajio, IRCTC, Swiggy, Times of India, Moneycontrol, Reuters, Reddit, Instagram, X, Google (CAPTCHA),
+  Goibibo, BigBasket; GSMArena and 91mobiles came back empty in both.
+- Better in Chromium (the fallback handles them): Tata CLiQ, Booking.com, BookMyShow, Quora, Lenskart, and 8 of the 20
+  scout stores (all Shopify: callmate, conceptkart, sharge, boAt, geeklane, stuffcool, ultraprolink, zebronics).
+  There any DOM query that matches one of their `<input>` elements throws "Illegal constructor" in Obscura
+  (`querySelectorAll('input')`, `'*'`): an Obscura bug, not fixable in our script.
+
 ## Known limits (upstream docs)
 Service workers, media playback, rich-text editors, some Web APIs and long-tail CSS are incomplete; file uploads
 from frames are not supported; screenshots come from Obscura's own renderer and can differ from Chrome's.
