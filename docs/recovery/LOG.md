@@ -109,3 +109,9 @@ field is subscribed), link the admin's number first (approval buttons go to link
   Obscura: card fields, month/year dropdowns, a form inside a cross-site frame (Chromium; Obscura can't fill in
   frames and moves to Chromium) and the QR picture. Not tried against a real payment gateway. Tests 932 passed,
   13 skipped, lint clean. Live since the gateway restart on 2026-12-23 (all services up, readyz ready).
+
+## 2026-12-24
+- Gadget Rating connected (owner's request): the assistant can list, search and open the gadgets the team saves and
+  scores on gadget-rating.netlify.app, in every chat incl. WhatsApp (tool `gadget_ratings`, branch `gadget-ratings`).
+  Its API is read-only, so adding and rating stay on the website. The key includes each person's own scores and notes.
+  Checked against the real service (24 gadgets, 10 unrated). Tests 938 passed, 13 skipped, lint clean.

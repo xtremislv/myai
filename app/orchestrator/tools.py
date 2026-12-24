@@ -34,6 +34,7 @@ from app.departments.packs import (
     MAIL_TOOLS,
     PERSON_PRESENT_TOOLS,
     PRIVATE_TOOLS,
+    RATING_TOOLS,
     REMINDER_TOOLS,
     SCOUT_TOOLS,
     TEMPLATE_TOOLS,
@@ -1853,6 +1854,41 @@ def github_search(
 
 
 # ---- YouTube (app/browsing/youtube.py, YouTube Data API v3) ----
+NO_RATINGS_KEY = "ERROR: Gadget Rating isn't connected (no GADGET_RATING_API_KEY in the server's .env)."
+
+
+def gadget_ratings(
+    state: dict[str, Any], query: str = "", sort: str = "new", status: str = "all", days: int = 0, limit: int = 20,
+    offset: int = 0, gadget_id: str = "",
+) -> str:
+    """The team's own Gadget Rating catalogue: saved gadgets with the team's scores (read-only)."""
+    if (err := _enforce(state, "read", "gadget_ratings", "catalogue")) is not None:
+        return err
+    if _leaks(state, text=query):
+        return LEAK_REFUSAL
+    key = get_settings().gadget_rating_api_key.strip()
+    if not key:
+        return NO_RATINGS_KEY
+    from app.browsing import gadgetrating as gr
+
+    if sort not in gr.SORTS:
+        return f"ERROR: sort must be one of {', '.join(gr.SORTS)}"
+    if status not in gr.STATUSES:
+        return f"ERROR: status must be one of {', '.join(gr.STATUSES)}"
+
+    def go() -> str:
+        try:
+            if gadget_id.strip():
+                return gr.render_one(gr.get(key, gadget_id))
+            start = max(0, int(offset or 0))
+            found, total = gr.find(key, " ".join(query.split()), sort, status, int(days or 0), int(limit or 20), start)
+            return gr.render(found, total, start)
+        except gr.GadgetRatingError as e:
+            return f"ERROR: {e}"
+
+    return untrusted("the team's Gadget Rating catalogue", _web_call(go))
+
+
 def _youtube_key() -> str | None:
     """The YouTube Data API key (YOUTUBE_API_KEY in .env). Read by the tool, never shown to the model."""
     return get_settings().youtube_api_key.strip() or None
@@ -2821,6 +2857,7 @@ TOOLS: dict[str, Callable[..., Any]] = {
     "forum_search": forum_search,
     "github_search": github_search,
     "gadget_search": gadget_search,
+    "gadget_ratings": gadget_ratings,
     "youtube_search": youtube_search,
     "youtube_channel": youtube_channel,
     "youtube_video": youtube_video,
@@ -2866,18 +2903,18 @@ DEPARTMENT_TOOLS: dict[str, tuple[str, ...]] = {
     "account": (
         "balance_lookup", *MAIL_TOOLS, "manage_order", "manage_bill",
         "initiate_payment", "book_service", "inventory_lookup",
-        *LOOKUP_TOOLS, *BROWSE_TOOLS, "browser_commit", *FILE_TOOLS, *REMINDER_TOOLS, *TEMPLATE_TOOLS, *DATA_TOOLS, "more_tools",
+        *LOOKUP_TOOLS, *BROWSE_TOOLS, "browser_commit", *FILE_TOOLS, *REMINDER_TOOLS, *TEMPLATE_TOOLS, *DATA_TOOLS, *RATING_TOOLS, "more_tools",
     ),
-    "hr": (*MAIL_TOOLS, "review_report", *FILE_TOOLS, *REMINDER_TOOLS, *TEMPLATE_TOOLS, *DATA_TOOLS, "more_tools"),
+    "hr": (*MAIL_TOOLS, "review_report", *FILE_TOOLS, *REMINDER_TOOLS, *TEMPLATE_TOOLS, *DATA_TOOLS, *RATING_TOOLS, "more_tools"),
     "logistics": (
         "inventory_lookup", "inventory_adjust", "track_shipment", "send_notification",
-        *LOOKUP_TOOLS, *FILE_TOOLS, *REMINDER_TOOLS, *TEMPLATE_TOOLS, *DATA_TOOLS, "more_tools",
+        *LOOKUP_TOOLS, *FILE_TOOLS, *REMINDER_TOOLS, *TEMPLATE_TOOLS, *DATA_TOOLS, *RATING_TOOLS, "more_tools",
     ),
     "researcher": (
         "read_document", "list_documents", *LOOKUP_TOOLS, *BROWSE_TOOLS, "summarize", *FILE_TOOLS, *REMINDER_TOOLS,
-        *TEMPLATE_TOOLS, *DATA_TOOLS, *SCOUT_TOOLS, "more_tools",
+        *TEMPLATE_TOOLS, *DATA_TOOLS, *SCOUT_TOOLS, *RATING_TOOLS, "more_tools",
     ),
-    "superuser": ("inventory_lookup", "inventory_adjust", *FILE_TOOLS, *REMINDER_TOOLS, *TEMPLATE_TOOLS, *DATA_TOOLS, "more_tools"),
+    "superuser": ("inventory_lookup", "inventory_adjust", *FILE_TOOLS, *REMINDER_TOOLS, *TEMPLATE_TOOLS, *DATA_TOOLS, *RATING_TOOLS, "more_tools"),
     "admin": ("*",),
 }
 
@@ -3036,6 +3073,14 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
                      "topics, link. query: words and GitHub qualifiers, e.g. 'topic:android-app', 'notes "
                      "language:kotlin'. created_after: YYYY-MM-DD for new projects only. min_stars to skip "
                      "small ones. sort: stars or updated. read_thread a repository link for its README.",
+    "gadget_ratings": "The TEAM'S OWN Gadget Rating catalogue (gadget-rating.netlify.app): gadgets the team saved, with "
+                      "their scores out of 10: overall, aesthetics, visuals, value for money, audience appeal (TAM), "
+                      "talking points, freshness, and who gave what. Use it for 'our ratings', top rated gadgets, what is "
+                      "still unrated, whether we already saved a gadget, or what to make a video on. query: name, brand or "
+                      "category (empty = all). sort: new, overall (best first) or updated. status: all, rated or unrated. "
+                      "days: only added, edited or rated in the last N days. gadget_id: one gadget in full (features, "
+                      "notes, videos). Read-only: adding and rating are done on that website. Not the scouts' finds "
+                      "(scout_findings).",
     "gadget_search": "Search about 20 Indian gadget and appliance BRAND STORES at once (boAt, Noise, Portronics, "
                      "Zebronics, Ambrane, UGREEN, Stuffcool, Callmate, Wecool, Ultraprolink, Lifelong, Agaro, "
                      "Bigsmall, Atomberg, Geeklane, Sharge, Conceptkart, Instacuppa, Xech, DailyObjects): each "

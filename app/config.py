@@ -133,6 +133,8 @@ class Settings(BaseSettings):
     # Kept in .env only, never in the vault: the Credentials page doesn't show them, so no one can change or
     # delete them there by mistake. Changing one means editing .env and restarting the services.
     youtube_api_key: str = ""
+    gadget_rating_api_key: str = ""     # the team's Gadget Rating service, read-only (app/browsing/gadgetrating.py)
+    gadget_rating_url: str = "https://gadget-rating.netlify.app"
     whatsapp_token: str = ""            # Meta system-user token (never expires)
     whatsapp_phone_id: str = ""
     whatsapp_app_secret: str = ""       # checks the webhook's signature

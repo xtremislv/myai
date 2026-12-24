@@ -120,6 +120,10 @@ approvals, NSFW + order-forwarding guards), and OpenTelemetry → Prometheus/Lok
 - Service credentials (owner, 2026-12-18): the YouTube key, WhatsApp settings and the OAuth app clients live in
   `.env` (`Settings`), never the vault: the Credentials page refuses those names (`routes_admin.IN_ENV`). HTTP client
   loggers stay at WARNING (`observability.quiet_http_clients`): request URLs can carry keys.
+- Gadget Rating (owner, 2026-12-24; `app/browsing/gadgetrating.py`, tool `gadget_ratings`): the team's separate rating
+  website, read-only API, key `GADGET_RATING_API_KEY` in `.env`. Everyone, every chat (`RATING_TOOLS`, ACL
+  `gadget_ratings:*`), in no `toolsel` group so it is always shown. APIs that take a key in a header go through
+  `fetch.get_json` (no redirects), never `fetch()`, which resends headers to the redirect's host.
 - WhatsApp (`app/whatsapp/`, docs/WHATSAPP.md): linked numbers only; the bot's conversation key is derived from the
   notes key (`links.chat_key`), never the person's own, so `execution` leaves `user_key` unset when `context.channel`
   is "whatsapp" and `tools_for` drops person-present tools and the person's own data. A new tool that needs the

@@ -95,7 +95,7 @@ SPECIALISTS: dict[str, Specialist] = {
                   "prices, facts, comparisons, anything that may have changed recently",
             tools=(
                 "web_search", "news_search", "scholar_search", "weather", "fetch_page", "scrape_page",
-                "gadget_search", "product_search", "product_page", "forum_search", "read_thread", "github_search",
+                "gadget_ratings", "gadget_search", "product_search", "product_page", "forum_search", "read_thread", "github_search",
                 "youtube_search", "youtube_channel",
                 "youtube_video", "web_research", "start_background_task",
                 "save_table", "read_document", "list_documents", "read_file", "list_files",
@@ -377,7 +377,8 @@ SUPERVISOR_PROMPT = (
     "places, links from earlier reports), because it does not see this conversation's history. "
     "Use research for anything about the current world. For products and gadgets (what's available, prices, "
     "launches, best under a budget, comparisons) tell research to search the brand stores with gadget_search, "
-    "then marketplaces with product_search, and to give the price, store and link of each. When the person wants videos, ads, or products seen in "
+    "then marketplaces with product_search, and to give the price, store and link of each. For the team's own saved "
+    "gadgets and their ratings (Gadget Rating) tell research to use gadget_ratings. When the person wants videos, ads, or products seen in "
     "them, or asks about YouTube channels (ours are TechWiser and GadgetWiser), tell research to use youtube_search, "
     "youtube_channel and youtube_video, and for ads to find creators' videos that show or test them (the "
     "descriptions list the products). Don't write calendar dates into tasks: "

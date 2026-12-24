@@ -57,6 +57,18 @@ def post_json(url: str, payload: dict, headers: dict[str, str]) -> dict:
         return resp.json()
 
 
+def get_json(url: str, headers: dict[str, str]) -> tuple[int, object]:
+    """GET a JSON API that needs a key in its headers: (status, data; None if it isn't JSON). No redirects, so the
+    key never reaches another host."""
+    check_url(url)
+    with _client() as client:
+        resp = client.get(url, headers=headers)
+    try:
+        return resp.status_code, resp.json()
+    except ValueError:
+        return resp.status_code, None
+
+
 def post_form(url: str, form: dict[str, str], headers: dict[str, str], auth: tuple[str, str] | None = None) -> dict:
     """POST a form to a public API through the guard (OAuth token endpoints). No redirects."""
     check_url(url)

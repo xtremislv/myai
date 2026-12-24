@@ -16,6 +16,7 @@ Resource type conventions (urn = "type:id"):
   payment:*                  payments                 -> account (every call needs approval)
   research:* / reports:*     research data/reports    -> researcher
   web:search|fetch|browse    web search, pages, browser -> researcher, account, logistics (browse: not logistics)
+  gadget_ratings:*           the team's Gadget Rating catalogue -> read: everyone
   web:commit                 browser buttons that book/pay/send -> account (every call needs approval)
   web:commit-private         the same in private chat -> everyone, for themselves (they confirm each one)
   mail:<category>/* write    send mail / mark read    -> the box's department; personal: owner
@@ -44,6 +45,9 @@ LOOKUP_TOOLS = (
     "weather", "forum_search", "github_search", "read_thread", "web_research",
     "youtube_search", "youtube_channel", "youtube_video", "gadget_search",
 )
+# The team's own Gadget Rating catalogue (app/browsing/gadgetrating.py; owner, 2026-12-24): read-only, for everyone, in
+# every chat. In no toolsel group, so it is always shown.
+RATING_TOOLS = ("gadget_ratings",)
 BROWSE_TOOLS = (
     "browser_open", "browser_read", "browser_click", "browser_type", "browser_select",
     "browser_scroll", "browser_back", "ask_person_to_browse",
@@ -75,7 +79,7 @@ TEMPLATE_TOOLS = ("list_templates", "read_template", "create_from_template", "sa
 WALLET_TOOLS = ("list_saved_details", "fill_saved", "ask_person_for_secret", "ask_person_for_card")
 PRIVATE_TOOLS = (
     *LOOKUP_TOOLS, *BROWSE_TOOLS, "browser_commit", *MAIL_TOOLS, *FILE_TOOLS, *REMINDER_TOOLS, *TEMPLATE_TOOLS,
-    *WALLET_TOOLS, *DATA_TOOLS, "more_tools",
+    *WALLET_TOOLS, *DATA_TOOLS, *RATING_TOOLS, "more_tools",
 )
 # WhatsApp (app/whatsapp/, owner 2026-11-17): its conversation is encrypted with a server key, not the person's,
 # so their own files, templates and saved details stay in the app; so do tools that need the person at a live
@@ -97,7 +101,7 @@ WHATSAPP_PRIVATE_TOOLS = (  # web_research is left out: in private chat it saves
     # Paying (owner, 2026-12-23): the card through TW-ai's own card form (a link), the final click confirmed by the
     # person's Pay button, UPI by the page's QR code (show_payment_qr).
     "ask_person_for_card", "browser_commit",
-    *REMINDER_TOOLS, "run_python", "make_dashboard", "job_status", "more_tools",
+    *REMINDER_TOOLS, "run_python", "make_dashboard", "job_status", *RATING_TOOLS, "more_tools",
 )
 # Tools that need a person's go-ahead in every department and in private chat (where the person
 # confirms for themselves).
@@ -149,7 +153,7 @@ ACCOUNT = DepartmentSpec(
     tools=(
         "balance_lookup", *MAIL_TOOLS, "manage_order", "manage_bill",
         "initiate_payment", "book_service", "inventory_lookup",
-        *LOOKUP_TOOLS, *BROWSE_TOOLS, "browser_commit", *FILE_TOOLS, *REMINDER_TOOLS, *TEMPLATE_TOOLS, *DATA_TOOLS,
+        *LOOKUP_TOOLS, *BROWSE_TOOLS, "browser_commit", *FILE_TOOLS, *REMINDER_TOOLS, *TEMPLATE_TOOLS, *DATA_TOOLS, *RATING_TOOLS,
     ),
     quota_per_min=60,
     max_concurrency=4,
@@ -175,7 +179,7 @@ HR = DepartmentSpec(
         Grant("shared:hr/*", ("read", "write", "list", "delete")),
         Grant("template:hr/*", ("read", "write", "list", "delete")),
     ),
-    tools=(*MAIL_TOOLS, "review_report", *FILE_TOOLS, *REMINDER_TOOLS, *TEMPLATE_TOOLS, *DATA_TOOLS),
+    tools=(*MAIL_TOOLS, "review_report", *FILE_TOOLS, *REMINDER_TOOLS, *TEMPLATE_TOOLS, *DATA_TOOLS, *RATING_TOOLS),
 )
 
 LOGISTICS = DepartmentSpec(
@@ -193,7 +197,7 @@ LOGISTICS = DepartmentSpec(
     ),
     tools=(
         "inventory_lookup", "inventory_adjust", "track_shipment", "send_notification",
-        *LOOKUP_TOOLS, *FILE_TOOLS, *REMINDER_TOOLS, *TEMPLATE_TOOLS, *DATA_TOOLS,
+        *LOOKUP_TOOLS, *FILE_TOOLS, *REMINDER_TOOLS, *TEMPLATE_TOOLS, *DATA_TOOLS, *RATING_TOOLS,
     ),
     quota_per_min=120,
     max_concurrency=6,
@@ -212,7 +216,7 @@ RESEARCHER = DepartmentSpec(
         Grant("template:researcher/*", ("read", "write", "list", "delete")),
     ),
     tools=(
-        "read_document", "list_documents", *LOOKUP_TOOLS, *BROWSE_TOOLS, "summarize", *FILE_TOOLS, *REMINDER_TOOLS, *TEMPLATE_TOOLS, *DATA_TOOLS,
+        "read_document", "list_documents", *LOOKUP_TOOLS, *BROWSE_TOOLS, "summarize", *FILE_TOOLS, *REMINDER_TOOLS, *TEMPLATE_TOOLS, *DATA_TOOLS, *RATING_TOOLS,
         *SCOUT_TOOLS,
     ),
     quota_per_min=120,
@@ -228,7 +232,7 @@ SUPERUSER = DepartmentSpec(
         Grant("shared:superuser/*", ("read", "write", "list", "delete")),
         Grant("template:superuser/*", ("read", "write", "list", "delete")),
     ),
-    tools=("inventory_lookup", "inventory_adjust", *FILE_TOOLS, *REMINDER_TOOLS, *TEMPLATE_TOOLS, *DATA_TOOLS),
+    tools=("inventory_lookup", "inventory_adjust", *FILE_TOOLS, *REMINDER_TOOLS, *TEMPLATE_TOOLS, *DATA_TOOLS, *RATING_TOOLS),
     quota_per_min=120,
     max_concurrency=6,
 )
@@ -281,6 +285,7 @@ GLOBAL = DepartmentSpec(
         Grant("web:fetch", ("read",), subject="*"),
         Grant("web:browse", ("read",), subject="*"),
         Grant("template:global/*", ("read", "list"), subject="*"),  # company-wide templates
+        Grant("gadget_ratings:*", ("read",), subject="*"),          # the team's Gadget Rating catalogue
         # Personal shopping in private chat: commits only after the person's own confirmation.
         Grant("web:commit-private", ("write",), subject="*"),
         # Running analysis code in the sandbox and showing dashboards.
