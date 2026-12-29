@@ -135,9 +135,13 @@ field is subscribed), link the admin's number first (approval buttons go to link
   with 8 threads on real Postgres and Redis. Not tried: a real payment page, WhatsApp delivery, the live site.
 - 15:10 The owner had the scout "TechWiser Instagram" renamed to "GadgetWiser Scout" (name only: settings, finds and
   schedule kept; its file is now `Scout/GadgetWiser Scout.xlsx`, the old file is left in place).
-- Branch `shorts-scout` (not live yet): scouts with method "shorts". The owner first wanted Instagram read with a signed-in
+- Branch `shorts-scout` (live since 15:52, below): scouts with method "shorts". The owner first wanted Instagram read with a signed-in
   browser (declined: against Instagram's terms), doesn't want Meta's API for now, and chose Shorts plus asking for the reel.
   483 Shorts of Beebom (328) and Sillycorns (155) fit the rule. Tried on 8 real Shorts without saving: 4 without a product
   skipped, one judged to the end (about 20 s of searching per product).
 - Found on the way: "@beebomco, @SillycornsMedia" on one line was remembered as Sillycorns alone, so the scout lost
   Beebom after 2026-12-18. Fixed in the same branch (`coverage.resolve`, `scout.clean_settings`).
+- 15:52 `shorts-scout` went live by the owner's go-ahead: database dumped first
+  (`/var/backups/ai-platform/pre-shorts-scout-20261229.dump`, on this server only), gateway and scheduler restarted between scout
+  rounds, migration 0015 applied. Checked: all services up, readyz ready, the website serves the new page, webhook 401 unsigned.
+  Tests 1032 passed, 14 skipped, lint clean. No scout with method "shorts" exists yet; no round has run on the new code yet.
