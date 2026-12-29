@@ -118,7 +118,7 @@ field is subscribed), link the admin's number first (approval buttons go to link
 
 ## 2026-12-29
 - Audit of 15 security findings and 33 bugs (pasted by the owner): all checked against the code; all are real, S6 was
-  partly by design; the owner chose a confirmation. Branch `audit-fixes`, **not live yet**. What changed for people:
+  partly by design; the owner chose a confirmation. Branch `audit-fixes`, live since 14:53 that day. What changed for people:
   - The person who sends Accounts an order sees "handled", not the assistant's answer (it could hold Accounts' data);
     the member who processed it writes to them from the inbox. The run is told the request comes from outside.
   - A company payment needs another Accounts member than the one who raised it, once Accounts has two active members.

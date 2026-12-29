@@ -18,7 +18,7 @@ Read this first after the 2026-12-17 rebuild. Then `docs/recovery/LOG.md` (what 
 - Scouts: TechWiser Instagram runs every 40 min; a round with no YouTube key or no video lookups left is skipped.
 
 ## Since 2026-12-23
-- Live checkout is branch **`gadget-ratings`** (2026-12-24; = `payments` + the `gadget_ratings` tool: the team's Gadget
+- Live checkout is branch **`audit-fixes`** (since 2026-12-29), built on `gadget-ratings` (2026-12-24; = `payments` + the `gadget_ratings` tool: the team's Gadget
   Rating website, read-only, key `GADGET_RATING_API_KEY` in `.env`; pasted in chat, so rotate it with the others).
 - Below it, branch **`payments`** (= `whatsapp-otp` + paying: card form, payment frames, Pay / Cancel and
   UPI QR on WhatsApp, company cards for Accounts; CLAUDE.md "Payments"). Below it **`whatsapp-otp`** (OTPs on
@@ -26,8 +26,8 @@ Read this first after the 2026-12-17 rebuild. Then `docs/recovery/LOG.md` (what 
   Chromium when a page fails there: `docs/OBSCURA.md`. Off switch: `BROWSER_ENGINE=chromium` in `.env` + restart.
 - WhatsApp notifications fail with Meta error 132001 since 2026-12-20 (template not found): item 2 below is urgent.
 
-- Branch **`audit-fixes`** (2026-12-29, not live yet): fixes for an audit of 15 security findings and 33 bugs (LOG
-  2026-12-29). To go live: check it out in `/root/myai` and restart the gateway and the scheduler (not during a scout
+- Branch **`audit-fixes`** (live since 2026-12-29 14:53): fixes for an audit of 15 security findings and 33 bugs (LOG
+  2026-12-29). To go back: check out `gadget-ratings` in `/root/myai` and restart the gateway and the scheduler (not during a scout
   round). No migration, no new packages. Includes "Send as work / Keep private" before
   any chat message becomes work, in the app and on WhatsApp (S6, owner's choice).
   The shelved Android app doesn't know this question: its buttons fail there, but typing "work" or "private" works.
