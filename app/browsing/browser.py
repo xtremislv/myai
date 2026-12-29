@@ -35,6 +35,7 @@ from typing import Any
 from app.browsing import extract
 from app.browsing.fetch import USER_AGENT
 from app.browsing.netguard import Blocked, check_url
+from app.browsing.sites import site_of
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -254,6 +255,10 @@ SAFE_CLICK = re.compile(
     r"(?:i )?(?:accept|agree)(?: (?:&|and) continue)?|got it|okay|ok)\b",
     re.IGNORECASE,
 )
+# The button that sends a login typed through the secure login form (app/loginform.py): the whole label, so
+# "Sign in & pay" isn't one. Entering the login was the go-ahead; anything else in that form still needs approval.
+SIGN_IN_BUTTON = re.compile(r"^\W*(?:sign ?in|log ?in|continue|next|submit)(?:\s+(?:securely|now))?\W*$", re.IGNORECASE)
+_IN_LOGIN_FORM_JS = "(e) => !!(e.form || e.closest('form'))?.querySelector('[data-tw-login]')"
 COMMIT_WORDS = re.compile(
     r"\b(book|booking|pay|payment|purchase|buy|place order|place your order|order now|confirm|"
     r"reserve|subscribe|send|submit|sign up|register|delete|transfer|donate|proceed to pay|"
@@ -315,6 +320,7 @@ class _Session:
     engine: str = "chromium"
     conn: Any = None  # Obscura: this session's own CDP connection, closed with it
     seed: dict | None = None  # the saved login it was opened with, for a move to Chromium
+    login_on: str = ""  # the site a login was typed on (fill_card login=True)
 
 
 class _Moved(Exception):
@@ -609,8 +615,10 @@ class Browser:
             note = (f"{note}\n" if note else "") + popup_note(popup, elements)
         blocked = extract.block_kind(title, text)
         if blocked:
-            note = (f"{note}\n" if note else "") + BLOCKED_NOTE.format(
-                advice=extract.blocked_advice(_site_of(page.url), *blocked))
+            advice = extract.blocked_advice(_site_of(page.url), *blocked)
+            # A sign-in page is a real page: its controls are what ask_person_for_login needs.
+            note = (f"{note}\n" if note else "") + (
+                advice if blocked[0] == "sign-in" else BLOCKED_NOTE.format(advice=advice))
         return (
             (f"{note}\n" if note else "")
             + f"PAGE: {title}\nURL: {page.url}\n\nTEXT:\n{extract.clip(text, PAGE_TEXT_CHARS)}\n\n"
@@ -726,7 +734,7 @@ class Browser:
                         f"control [{ref}] says '{info['text']}', not '{expect}': read the page again for the right number"
                     )
                 why = commit_reason(info)
-                if why:
+                if why and not await self._sends_login(s, handle, info):
                     return (
                         f"NOT CLICKED: [{ref}] '{info['text']}' would commit something ({why}). "
                         "If the person asked for this, call browser_commit with this ref and its label; "
@@ -744,14 +752,22 @@ class Browser:
 
         return await self._act(key, body, commit=commit)
 
+    async def _sends_login(self, s: _Session, handle, info: dict[str, Any]) -> bool:
+        """Whether this button only sends the login that was just typed through the secure form, on the same site."""
+        if not s.login_on or s.login_on != site_of(s.page.url) or not SIGN_IN_BUTTON.match(info.get("text", "")):
+            return False
+        return bool(await handle.evaluate(_IN_LOGIN_FORM_JS))
+
     async def type(self, key: str, ref: int, text: str, press_enter: bool) -> str:
         async def body(s: _Session) -> str:
             handle, info = await self._element(s.page, ref)
             why = sensitive_reason(info)
             if why:
                 return (
-                    f"NOT TYPED: [{ref}] {why}. Agents never enter passwords, card or bank details; "
-                    "the person has to fill that in themselves."
+                    f"NOT TYPED: [{ref}] {why}, and those never go through you. This isn't the end of the task: call the "
+                    "tool that has it filled in without you seeing it. Username or password: ask_person_for_login with "
+                    "the sign-in fields' refs. One-time code: ask_person_for_code (WhatsApp) or ask_person_for_secret "
+                    "(app). Card: ask_person_for_card. Don't tell the person it can't be done."
                 )
             try:
                 await handle.fill(text, timeout=10_000)
@@ -864,11 +880,12 @@ class Browser:
 
         return await self._act(key, body, after=not_entered if secret else None)
 
-    async def fill_card(self, key: str, fields: dict, values: dict, page_ok) -> str:
+    async def fill_card(self, key: str, fields: dict, values: dict, page_ok, login: bool = False) -> str:
         """Type a card into the page's fields at once: fields = {"number": ref, "name": ref, "expiry": ref,
         "expiry_month": ref, "expiry_year": ref, "cvv": ref}, values the same names (app/cardform.py). Every
         field is checked like fill_value (the frame's site or the page's) and marked secret; dropdowns (month,
-        year) get the matching option. Returns SECRET_FILLED or SECRET_NOT_ENTERED; never a value or a snapshot."""
+        year) get the matching option. login: it is a username and password (app/loginform.py), whose Sign in button
+        may then be clicked (_sends_login). Returns SECRET_FILLED or SECRET_NOT_ENTERED; never a value or a snapshot."""
         async def body(s: _Session) -> str:
             found = []
             for name, ref in fields.items():  # check every field before typing any
@@ -898,6 +915,8 @@ class Browser:
                         raise BrowserError(f"the {name} dropdown has no matching option")
                     continue
                 await handle.evaluate(_SECRET_JS)
+                if login:
+                    await handle.evaluate("e => e.setAttribute('data-tw-login', '1')")
                 try:
                     await handle.fill(value, timeout=10_000)
                 except Exception:  # noqa: BLE001
@@ -908,6 +927,8 @@ class Browser:
                         if s.engine == "obscura":
                             raise _Moved("error") from None
                         raise BrowserError(f"could not fill the {name} field") from None
+            if login:
+                s.login_on = site_of(s.page.url)
             await asyncio.sleep(0.5)
             return SECRET_FILLED
 

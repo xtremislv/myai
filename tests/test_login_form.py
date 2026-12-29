@@ -30,7 +30,8 @@ class FakeBrowser:
     def url_of(self, key):
         return self.url
 
-    def fill_card(self, key, fields, values, page_ok):
+    def fill_card(self, key, fields, values, page_ok, login=False):
+        assert login
         if why := page_ok(self.url):
             raise BrowserError(f"not filled: {why}")
         self.typed.append((key, fields, values))

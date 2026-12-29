@@ -148,7 +148,8 @@ def _type(user_id: str, scope: str, fields: dict, data: dict) -> None:
     if not b.has(session_key):
         raise LoginError("the assistant's browser has closed: ask it to open the page again")
     try:
-        done = b.call(b.fill_card, session_key, fields, values, lambda url: wallet.allowed_on("login", data, url))
+        done = b.call(b.fill_card, session_key, fields, values, lambda url: wallet.allowed_on("login", data, url),
+                      True)
     except BrowserError as e:
         raise LoginError(str(e).removeprefix("not filled: ")) from None
     if done == SECRET_NOT_ENTERED:

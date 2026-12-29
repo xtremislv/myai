@@ -61,7 +61,8 @@ which breaks WhatsApp's terms and gets numbers banned). Code: `app/whatsapp/` an
   form, for members only, key in the vault). A department's only login for a site is typed in with no link; asked for
   again within 15 minutes (it probably failed) the person gets the form, so a wrong password isn't tried on and on. An
   inbox task always asks. Typed on the login's own https site only (`app/loginform.py`, `Browser.fill_card`); the
-  password never reaches WhatsApp, the model, the conversation or a log.
+  password never reaches WhatsApp, the model, the conversation or a log. Only then may the agent press that form's Sign in,
+  Log in, Continue, Next or Submit button without approval (`Browser._sends_login`). Google refuses sign-ins from automated browsers.
 - **Paying (owner, 2026-12-23), personal purchases:**
   - *Card:* the agent calls `ask_person_for_card` with the payment form's field refs; the bot sends a link to TW-ai's
     secure card form (`/ui/#card=<token>`, 10 minutes, the person signs in). Card numbers never go through WhatsApp

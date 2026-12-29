@@ -3193,7 +3193,8 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
                             "'username=12, password=13', or just the one the page shows (call it again on the next "
                             "page). At work the department's saved login is typed in if there is one; otherwise the "
                             "person picks a saved login or types one in TW-ai's secure form (on WhatsApp they get a "
-                            "link) and may save it. You never see it. Never ask for a password in the chat or type one. "
+                            "link) and may save it. Then press the page's Sign in button. If the site itself refuses the "
+                            "sign-in (Google: 'This browser or app may not be secure'), say so and stop. You never see it. Never ask for a password in the chat or type one. "
                             "It says whether to go on or to stop and wait.",
     "show_payment_qr": "WhatsApp: when the payment page shows a UPI QR code, send it to the person to pay from their "
                        "own UPI app (they approve with their PIN there). Choose UPI / QR on the page first. Then stop.",

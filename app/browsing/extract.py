@@ -158,11 +158,12 @@ _ADVICE = {
                 "for the same thing. If only {site} will do: in the app, ask_person_to_browse; on WhatsApp, "
                 "show_person with the screenshot and ask how to go on (they can't solve it from WhatsApp: offer "
                 "the link, or the app)."),
-    "sign-in": ("{site} only shows this to signed-in people ({why}). Agents never sign in for people. FIRST try "
-                "another source. For an Instagram/TikTok/Facebook post or reel, ask the person to forward the "
-                "video or screenshots to the WhatsApp bot: you can watch videos and read images sent there. In "
-                "the app, ask_person_to_browse lets them sign in themselves; on WhatsApp, show_person can show "
-                "them the page."),
+    "sign-in": ("{site} only shows this to signed-in people ({why}). If the person asked for something in their own or the "
+                "company's account there, or to sign in: with browser_open get to the page with the username and password "
+                "fields and call ask_person_for_login with their refs (they get a secure form; you never see the login). "
+                "Never say that signing in isn't possible here. If it's public information, try another source "
+                "FIRST. For an Instagram/TikTok/Facebook post or reel, ask the person to forward the "
+                "video or screenshots to the WhatsApp bot: you can watch videos and read images sent there."),
     "busy": ("{site} says it's overloaded ({why}). Try another source now; {site} may work again later."),
 }
 

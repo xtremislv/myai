@@ -54,7 +54,8 @@ BLOCKED_HINT = (
     "next steps, such as the site's link to do it themselves. An Instagram post or reel link: fetch_page gives "
     "its caption and some comments, never the video; use them, and when the products are shown rather than "
     "named, ask the person to forward the video or screenshots to the WhatsApp bot (videos and images sent "
-    "there are watched and read). Never guess what a post shows from its account name."
+    "there are watched and read). Never guess what a post shows from its account name. A sign-in page isn't a "
+    "block when the task is about the person's own or the company's account: call ask_person_for_login."
 )
 
 

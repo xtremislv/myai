@@ -31,6 +31,7 @@ def test_the_advice_says_what_to_do_next():
     advice = extract.blocked_advice("in.bookmyshow.com", "address", "attention required")
     assert advice.startswith("BLOCKED (address)") and "another source" in advice and "won't" in advice
     assert "forward the video" in extract.blocked_advice("instagram.com", "sign-in", "x")
+    assert "ask_person_for_login" in extract.blocked_advice("x.com", "sign-in", "x")
     assert "show_person" in extract.blocked_advice("x.com", "captcha", "captcha")
 
 

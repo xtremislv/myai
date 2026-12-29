@@ -158,3 +158,9 @@ field is subscribed), link the admin's number first (approval buttons go to link
   with no tap, except in inbox tasks). No migration. Also: after the company card form on WhatsApp the note now goes on as Accounts'
   work instead of being sorted again. Tests 1056 passed, 14 skipped, lint clean; the form and the typing tried in real
   Chromium with made-up logins. Not tried: a real site's sign-in, Obscura, WhatsApp delivery.
+- Branch `signin-fix` (not live yet): the owner reported that the bot still said signing in isn't allowed. Two causes: the browser tool's
+  own messages ("Agents never sign in for people", "never enter passwords") ended the task instead of leading to the login form, and
+  the Sign in button was refused as a form submit even after the login was entered. Now the messages name the form, and only the Sign in /
+  Log in / Continue / Next / Submit button of the form just filled, on the same site, may be pressed without approval. Checked with a
+  real sign-in on a public practice site (the-internet.herokuapp.com, its published demo login) in Obscura and Chromium. Tests 1057
+  passed, 14 skipped. Google refuses sign-ins from automated browsers: not worked around.
