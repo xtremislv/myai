@@ -40,8 +40,8 @@ fast-forward as long as nothing new lands on `server-native-setup` first.
 | `audit-fixes` | `gadget-ratings` @ 8e808d0 | Fixes for the audit of 2026-12-29 (`tests/test_audit_fixes.py`, `docs/recovery/LOG.md`) | Live 2026-12-29 (14:53 to 15:52) |
 | `shorts-scout` | `audit-fixes` @ 96f9d4b | Scouts from competitors' YouTube Shorts that ask for the matching Instagram reel; competitor fix | Live 2026-12-29 (15:52 to 16:45) |
 | `whatsapp-queue` | `shorts-scout` @ fc24fbb | WhatsApp: messages sent while one is being answered wait in line (`app/whatsapp/lanes.py`) | Live 2026-12-29 (16:45 to 16:52) |
-| `login-link` | `whatsapp-queue` | Signing in to sites: secure login form (app and WhatsApp link), saved to the person's or the department's logins (`app/loginform.py`, `app/deptlogins.py`) | Live since 2026-12-29 16:52 |
-| `signin-fix` | `login-link` | The browser's messages lead to the login form instead of "agents never sign in"; the Sign in button works after it | Next to go live |
+| `login-link` | `whatsapp-queue` | Signing in to sites: secure login form (app and WhatsApp link), saved to the person's or the department's logins (`app/loginform.py`, `app/deptlogins.py`) | Live 2026-12-29 (16:52 to 17:06) |
+| `signin-fix` | `login-link` | The browser's messages lead to the login form instead of "agents never sign in"; the Sign in button works after it | **Live checkout since 2026-12-29 17:06** |
 | `instagram-scout` | `audit-fixes` @ 96f9d4b | The same through Meta's Instagram API; the owner doesn't want the API for now | Parked, not for merging |
 | `whatsapp-bot` | `claude-api-migration` @ cdcd0e6 | The assistant on WhatsApp (Cloud API): `docs/WHATSAPP.md` | New 2026-11-17 |
 

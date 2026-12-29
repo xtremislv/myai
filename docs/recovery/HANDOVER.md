@@ -18,7 +18,7 @@ Read this first after the 2026-12-17 rebuild. Then `docs/recovery/LOG.md` (what 
 - Scouts: "GadgetWiser Scout" (called "TechWiser Instagram" until 2026-12-29) runs every 40 min; a round with no YouTube key or no video lookups left is skipped.
 
 ## Since 2026-12-23
-- Live checkout is branch **`login-link`** (since 2026-12-29 16:52; = `whatsapp-queue` + the secure login form), built on `shorts-scout`
+- Live checkout is branch **`signin-fix`** (since 2026-12-29 17:06; = `whatsapp-queue` + `login-link`, the secure login form), built on `shorts-scout`
   (to go back: check out `shorts-scout` and restart the gateway; no migration), built on `audit-fixes`, built on `gadget-ratings` (2026-12-24; = `payments` + the `gadget_ratings` tool: the team's Gadget
   Rating website, read-only, key `GADGET_RATING_API_KEY` in `.env`; pasted in chat, so rotate it with the others).
 - Below it, branch **`payments`** (= `whatsapp-otp` + paying: card form, payment frames, Pay / Cancel and
