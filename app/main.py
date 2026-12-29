@@ -35,7 +35,13 @@ from app.api import (
 )
 from app.config import get_settings, validate_secrets
 from app.db.session import engine, init_db
-from app.observability import setup_log_export, setup_logging, setup_tracing, start_metrics_server
+from app.observability import (
+    redact_query,
+    setup_log_export,
+    setup_logging,
+    setup_tracing,
+    start_metrics_server,
+)
 from app.storage.objects import ensure_bucket
 
 _settings = get_settings()
@@ -52,6 +58,19 @@ def instrument_sqlalchemy() -> bool:
         return False
     instrumentor.instrument(engine=engine)
     return True
+
+
+def _recover() -> None:
+    from app.db.session import SessionLocal
+    from app.request_manager import router as rm
+    from app.whatsapp import bot
+
+    try:
+        with SessionLocal() as session:
+            rm.recover_interrupted(session)
+        bot.report_interrupted()
+    except Exception as e:  # noqa: BLE001 - never stops the server from starting
+        logger.warning("interrupted work not recovered: %s", type(e).__name__)
 
 
 @asynccontextmanager
@@ -73,6 +92,9 @@ async def lifespan(app: FastAPI):
     from app import jobs
 
     threading.Thread(target=jobs.report_interrupted, daemon=True, name="interrupted-jobs").start()
+    # The same for approved actions, inbox tasks and WhatsApp messages. Before requests are served, so nothing
+    # started from now on is mistaken for work the restart cut off.
+    _recover()
     yield
     if metrics_server is not None:
         metrics_server.shutdown()
@@ -178,7 +200,7 @@ async def unexpected_error(request: Request, exc: Exception) -> JSONResponse:
     trace_id = _trace_id()
     logger.error(
         "unhandled %s on %s %s trace_id=%s\n%s",
-        type(exc).__name__, request.method, request.url.path, trace_id,
+        type(exc).__name__, request.method, redact_query(request.url.path), trace_id,
         "".join(traceback.format_tb(exc.__traceback__)),
     )
     return JSONResponse(

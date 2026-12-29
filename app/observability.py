@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import re
+import traceback
 
 from opentelemetry import trace
 from opentelemetry.exporter.otlp.proto.grpc._log_exporter import OTLPLogExporter
@@ -86,8 +87,24 @@ _SECRET_QUERY = re.compile(
 )
 
 
+# Links whose last part opens something without a sign-in: result pages and card forms.
+_SECRET_PATH = re.compile(r"(/(?:r|v1/whatsapp/page|v1/card)/)[^/?#\s\"]+", re.IGNORECASE)
+
+
 def redact_query(text: str) -> str:
-    return _SECRET_QUERY.sub(r"\1***", text)
+    return _SECRET_PATH.sub(r"\1***", _SECRET_QUERY.sub(r"\1***", text))
+
+
+def where(exc: BaseException) -> str:
+    """What a log may hold about a failure in someone's work: the types and the code lines, never the message, which
+    can quote a chat, a mail or an address (the same for the exceptions behind it)."""
+    parts, seen, current = [], set(), exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        frames = [f"{f.filename}:{f.lineno} in {f.name}" for f in traceback.extract_tb(current.__traceback__)]
+        parts.append(f"{type(current).__name__} at " + (" > ".join(frames[-8:]) or "?"))
+        current = current.__cause__ or current.__context__
+    return " | caused by ".join(parts)
 
 
 class RedactQueryFilter(logging.Filter):
@@ -97,7 +114,7 @@ class RedactQueryFilter(logging.Filter):
         args = record.args
         if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
             record.args = (*args[:2], redact_query(args[2]), *args[3:])
-        elif isinstance(record.msg, str) and "?" in record.msg:
+        elif isinstance(record.msg, str) and "/" in record.msg:
             record.msg = redact_query(record.msg)
         return True
 

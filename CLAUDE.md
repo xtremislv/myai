@@ -158,6 +158,11 @@ approvals, NSFW + order-forwarding guards), and OpenTelemetry → Prometheus/Lok
   `connector._mailbox_arg` and searches through `_quote`/`_search`: control characters never reach a command line.
   `/metrics` listens on `METRICS_HOST` (127.0.0.1). `/v1/*` answers default to `Cache-Control: no-store`.
   JWTs use HS256/384/512 only. Chat messages are capped at `routes_chat.MAX_MESSAGE_CHARS`.
+- Audit 2026-12-29 rules: log a failure in someone's work with `observability.where(e)`, never `logger.exception` or
+  `exc_info=True` (messages quote content). A new tool that can return private data goes in `PRIVATE_DATA_TOOLS`; one
+  that returns strangers' text in `OUTSIDE_TOOLS`. A department task's `result` is for its members only. Compare sites
+  with `browsing/sites.site_of`; type secrets only after `wallet.insecure` passes. Server keys are made with
+  `AESGCMVault.create`, never get-then-put. An interrupted approved action is reported, never run again.
 
 ## Build-now vs build-on-server
 Pure code/config is built & tested here; GPU bring-up, real model/weights, TLS/DNS, load/security testing

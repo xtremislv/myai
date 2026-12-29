@@ -14,6 +14,7 @@ import base64
 import os
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -44,7 +45,31 @@ class AESGCMVault:
         self._session = session
         self._master = _load_master_key()
 
+    def create(self, name: str, make) -> str:
+        """The secret, made with make() and saved if there is none yet. Two callers at once get the same one: the
+        second to save reads the first's instead of replacing it (what the first had encrypted would be lost)."""
+        found = self.get(name)
+        if found is not None:
+            return found
+        value = make()
+        try:
+            with self._session.begin_nested():
+                self._session.add(self._sealed(VaultSecret(name=name), value))
+        except IntegrityError:
+            found = self.get(name)
+            if found is None:
+                raise VaultError(f"could not create {name}") from None
+            return found
+        self._session.commit()
+        return value
+
     def put(self, name: str, value: str) -> None:
+        row = self._session.get(VaultSecret, name) or VaultSecret(name=name)
+        self._session.add(self._sealed(row, value))
+        self._session.commit()
+
+    def _sealed(self, row: VaultSecret, value: str) -> VaultSecret:
+        name = row.name
         dk = AESGCM.generate_key(bit_length=256)
         payload_nonce = os.urandom(12)
         ciphertext = AESGCM(dk).encrypt(payload_nonce, value.encode(), name.encode())
@@ -52,15 +77,11 @@ class AESGCMVault:
         key_nonce = os.urandom(12)
         wrapped = AESGCM(self._master).encrypt(key_nonce, dk, name.encode())
 
-        row = self._session.get(VaultSecret, name)
-        if row is None:
-            row = VaultSecret(name=name)
-            self._session.add(row)
         row.wrapped_key = wrapped
         row.nonce = payload_nonce
         row.ciphertext = ciphertext
         row.key_nonce = key_nonce
-        self._session.commit()
+        return row
 
     def get(self, name: str) -> str | None:
         row = self._session.get(VaultSecret, name)

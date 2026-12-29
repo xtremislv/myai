@@ -219,10 +219,11 @@ def test_file_and_its_name_are_encrypted_at_rest(api):
 def test_nobody_else_can_reach_an_attachment(api):
     alice = _bearer(_user(api))
     bob = _bearer(_user(api, "bob"))
-    admin = _bearer(_user(api, "second-admin", ("admin",)))
+    carol = _bearer(_user(api, "carol", ("hr",)))
     attachment_id = _upload(api, alice).json()["attachment"]["id"]
 
-    for other in (bob, admin):
+    assert api.client.get(f"/v1/chat/attachments/{attachment_id}", headers=ADMIN).status_code == 403  # no chat key
+    for other in (bob, carol):
         assert api.client.get(f"/v1/chat/attachments/{attachment_id}", headers=other).status_code == 404
         assert api.client.delete(f"/v1/chat/attachments/{attachment_id}", headers=other).status_code == 404
         assert api.client.get("/v1/chat/attachments", headers=other).json() == []
@@ -331,9 +332,11 @@ def test_attachment_text_is_capped(api, monkeypatch):
     _upload(api, headers, name="b.txt", data=b"y" * 50)
     _chat(api, headers, "read them")
     system = _latest_user(api.prompts[-1])
-    assert "x" * 10 + "\n[truncated: only part of this file fits here" in system
-    assert 'summarize_large with source "a.txt"' in system
-    assert "b.txt: not included" in system and 'source "b.txt"' in system
+    # The file attached last gets the room; the order they were added in is kept.
+    assert "y" * 10 + "\n[truncated: only part of this file fits here" in system
+    assert 'summarize_large with source "b.txt"' in system
+    assert "a.txt: not included" in system and 'source "a.txt"' in system
+    assert system.index("a.txt: not included") < system.index("--- b.txt ---")
 
 
 def test_unavailable_file_does_not_block_the_chat(api, monkeypatch):

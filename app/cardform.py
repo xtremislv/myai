@@ -89,12 +89,22 @@ def saved_cards(session: Session, key: bytes, user_id: str, prompt: dict) -> lis
 def enter(session: Session, key: bytes, user_id: str, token: str, *, item_id: str = "", card: dict | None = None,
           cvv: str = "", save: bool = False) -> dict:
     """Type the card into the prompt's page. Returns the prompt (for the caller to tell the agent) plus "saved"."""
+    # Taken now, so the form sent twice can't type the card, or carry the order on, twice; put back if this try fails.
+    prompt = _take(token, user_id)
+    if prompt is None:
+        raise CardError("this card form has expired: ask the assistant to carry on and it will ask again")
+    try:
+        return _enter(session, key, user_id, prompt, item_id=item_id, card=card, cvv=cvv, save=save)
+    except CardError:
+        shortstore.put(_key(token), json.dumps(prompt), PROMPT_SECONDS)
+        raise
+
+
+def _enter(session: Session, key: bytes, user_id: str, prompt: dict, *, item_id: str, card: dict | None, cvv: str,
+           save: bool) -> dict:
     from app.browsing import logins
     from app.browsing.browser import SECRET_NOT_ENTERED, BrowserError, browser
 
-    prompt = peek(token, user_id)
-    if prompt is None:
-        raise CardError("this card form has expired: ask the assistant to carry on and it will ask again")
     fields = {k: int(v) for k, v in prompt["fields"].items()}
     store_key, owner = _store(session, key, user_id, prompt)
     cvv = re.sub(r"\s", "", cvv or "")
@@ -119,7 +129,9 @@ def enter(session: Session, key: bytes, user_id: str, token: str, *, item_id: st
         new = data
 
         def page_ok(url: str) -> str | None:
-            return None if wallet.site_of(url) == prompt["site"] else f"the page moved away from {prompt['site']}"
+            if wallet.site_of(url) != prompt["site"]:
+                return f"the page moved away from {prompt['site']}"
+            return wallet.insecure(url)
     values = {name: (cvv if name == "cvv" else wallet.field_value("card", data, name)) for name in fields}
     if "name" in fields and not values["name"]:
         raise CardError("the name on the card is needed")
@@ -133,7 +145,6 @@ def enter(session: Session, key: bytes, user_id: str, token: str, *, item_id: st
         raise CardError(str(e).removeprefix("not filled: ")) from None
     if done == SECRET_NOT_ENTERED:
         raise CardError("the page had to be reopened, so nothing was typed: ask the assistant to carry on")
-    _take(token, user_id)  # used: the link stops working
     saved = False
     if new is not None and save:
         if not new.get("label"):

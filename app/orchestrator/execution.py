@@ -9,13 +9,22 @@ Two guarantees live here:
 """
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
 from langgraph.types import Command
 
 from app.acl.models import Subject
-from app.orchestrator.context import attachment_files, attachment_images, attachment_text, user_key
+from app.orchestrator.context import (
+    attachment_files,
+    attachment_images,
+    attachment_text,
+    run_thread,
+    user_key,
+)
 from app.orchestrator.state import TURN_COUNTERS, TURN_LISTS, TURN_RESET
 from app.vault import user_keys
 
@@ -80,6 +89,28 @@ def _pending_interrupt(graph, config: dict) -> dict[str, Any] | None:
     return None
 
 
+SPEND_KEPT = 7 * 86400
+
+
+@contextmanager
+def _request_spend(thread: str, *, resumed: bool) -> Iterator[None]:
+    """Count this request's model spend (the step-up's cap, model_manager.rescue_tier). A run that pauses for a
+    go-ahead is still the same request, so its total is kept (a number, no content) and picked up on resume."""
+    from app import shortstore
+    from app.llm.model_manager import request_spend
+
+    name = f"llm:request-spend:{thread}"
+    before = shortstore.pop(name)
+    spend = [float(before) if resumed and before else 0.0]
+    token = request_spend.set(spend)
+    try:
+        yield
+    finally:
+        request_spend.reset(token)
+        if spend[0]:
+            shortstore.put(name, str(spend[0]), SPEND_KEPT)
+
+
 def _outcome(graph, config: dict, final: dict[str, Any]) -> str | PendingAction:
     pending = _pending_interrupt(graph, config)
     if pending is not None:
@@ -131,23 +162,17 @@ def run(
         **{k: 0 for k in TURN_COUNTERS},
         **{k: [TURN_RESET] for k in TURN_LISTS},
     }
-    if chat_key:
-        # A private run still waiting on the person's go-ahead: they moved on, so it's a no.
-        waiting = private_pending(subject, thread_id, chat_key)
-        if waiting is not None:
-            resume_private(
-                subject, thread_id, chat_key, approved=False, tool=waiting["tool"], args=waiting["args"],
-                mode=waiting["mode"], reason="the person sent a new message instead of confirming",
-            )
+    # A private run still waiting on the person's go-ahead: they moved on, so it's a no.
+    waiting = private_pending(subject, thread_id, chat_key) if chat_key else None
     token = attachment_text.set(attachments)
     key_token = user_key.set(_tool_key(chat_key))
     files_token = attachment_files.set(files)
     images_token = attachment_images.set(images)
-    from app.llm.model_manager import request_spend
-
-    spend_token = request_spend.set([0.0])  # this request's model spend (the step-up's cap)
+    thread_token = run_thread.set(key)
     try:
-        with _graph_cm(mode, serde) as graph:
+        with _request_spend(key, resumed=False), _graph_cm(mode, serde) as graph:
+            if waiting is not None:
+                initial["messages"] = _declined(graph.get_state(config).values) + initial["messages"]
             if context and not chat_key:
                 initial["messages"] = _missing(graph, config, context) + initial["messages"]
             final = graph.invoke(initial, config=config)
@@ -155,19 +180,55 @@ def run(
     finally:
         attachment_files.reset(files_token)
         attachment_images.reset(images_token)
-        request_spend.reset(spend_token)
+        run_thread.reset(thread_token)
         user_key.reset(key_token)
         attachment_text.reset(token)
 
 
-def _missing(graph, config, context: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The earlier work exchanges this run doesn't already have."""
-    have = {(m.get("role"), m.get("content")) for m in graph.get_state(config).values.get("messages", [])}
+DECLINED = "DENIED: the person sent a new message instead of confirming, so {tool} did not run."
+
+
+def _declined(values: dict[str, Any]) -> list[dict[str, Any]]:
+    """Answers for the calls a paused run was waiting on, so the new message starts from a complete conversation.
+    The model isn't asked about the old request any more: that cost a whole turn, and its failure failed the new one."""
+    import json
+
+    from app.orchestrator.nodes import DEFERRED, pending_calls
+
     return [
-        {"role": m["role"], "content": m["content"]}
-        for m in context
-        if m.get("role") in ("user", "assistant") and (m["role"], m["content"]) not in have
+        {"role": "tool", "tool_call_id": c["id"], "name": c["name"],
+         "content": json.dumps(DECLINED.format(tool=c["name"]) if n == 0 else DEFERRED)}
+        for n, c in enumerate(pending_calls(values))
     ]
+
+
+def _exchanges(messages: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    """(what the person said, the last answer to it) for each message of theirs that was answered."""
+    out: list[tuple[str, str]] = []
+    asked, answer = None, None
+    for m in messages:
+        if m.get("role") == "user":
+            if asked is not None and answer is not None:
+                out.append((asked, answer))
+            asked, answer = m.get("content"), None
+        elif m.get("role") == "assistant" and not m.get("tool_calls"):
+            answer = m.get("content")
+    if asked is not None and answer is not None:
+        out.append((asked, answer))
+    return out
+
+
+def _missing(graph, config, context: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The earlier work exchanges this run doesn't already have, each question with its answer (the same words
+    may be sent twice, e.g. "yes")."""
+    have = Counter(_exchanges(graph.get_state(config).values.get("messages", [])))
+    out = []
+    for pair in _exchanges(context):
+        if have[pair]:
+            have[pair] -= 1
+        else:
+            out += [{"role": "user", "content": pair[0]}, {"role": "assistant", "content": pair[1]}]
+    return out
 
 
 # A stream says something at least this often. Cloudflare (and other proxies) close a response
@@ -232,20 +293,25 @@ def private_pending(subject: Subject, thread_id: str, chat_key: bytes) -> dict[s
 
 def resume_private(
     subject: Subject, thread_id: str, chat_key: bytes, *, approved: bool, tool: str, args: dict[str, Any],
-    mode: str, reason: str = "",
+    mode: str, reason: str = "", attachments: str | None = None, files: list[dict] | None = None,
 ) -> str | PendingAction:
-    """The person confirmed (or declined) an action in their own private chat."""
-    config = {"configurable": {"thread_id": private_thread(subject.id, thread_id)}, "recursion_limit": _limit(mode)}
-    key_token = user_key.set(_tool_key(chat_key))
+    """The person confirmed (or declined) an action in their own private chat. attachments, files: the chat's
+    attached files, as for run(): the turn goes on, and what it does may need them ("share this file")."""
+    key = private_thread(subject.id, thread_id)
+    config = {"configurable": {"thread_id": key}, "recursion_limit": _limit(mode)}
+    tokens = [(var, var.set(value)) for var, value in (
+        (user_key, _tool_key(chat_key)), (attachment_text, attachments), (attachment_files, files), (run_thread, key))]
     try:
-        with _graph_cm(mode, user_keys.checkpoint_serde(chat_key)) as graph:
+        with (_request_spend(key, resumed=True),
+              _graph_cm(mode, user_keys.checkpoint_serde(chat_key)) as graph):
             pending = _pending_interrupt(graph, config)
             if pending is None or pending.get("tool") != tool or pending.get("args") != args:
                 raise StaleApproval(f"chat is no longer waiting on {tool}")
             final = graph.invoke(Command(resume={"approved": approved, "reason": reason}), config=config)
             return _outcome(graph, config, final)
     finally:
-        user_key.reset(key_token)
+        for var, token in reversed(tokens):
+            var.reset(token)
 
 
 def resume(
@@ -259,10 +325,14 @@ def resume(
 ) -> str | PendingAction:
     """Continue a paused run. The subject and roles come from the checkpoint."""
     config = {"configurable": {"thread_id": checkpoint_thread}, "recursion_limit": _limit(mode)}
-    with _graph_cm(mode) as graph:
-        pending = _pending_interrupt(graph, config)
-        # An approval covers one exact call. Never resume onto anything else.
-        if pending is None or pending.get("tool") != tool or pending.get("args") != args:
-            raise StaleApproval(f"run is no longer paused on {tool}")
-        final = graph.invoke(Command(resume={"approved": approved, "reason": reason}), config=config)
-        return _outcome(graph, config, final)
+    thread_token = run_thread.set(checkpoint_thread)
+    try:
+        with _request_spend(checkpoint_thread, resumed=True), _graph_cm(mode) as graph:
+            pending = _pending_interrupt(graph, config)
+            # An approval covers one exact call. Never resume onto anything else.
+            if pending is None or pending.get("tool") != tool or pending.get("args") != args:
+                raise StaleApproval(f"run is no longer paused on {tool}")
+            final = graph.invoke(Command(resume={"approved": approved, "reason": reason}), config=config)
+            return _outcome(graph, config, final)
+    finally:
+        run_thread.reset(thread_token)

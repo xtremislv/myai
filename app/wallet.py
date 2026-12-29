@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 from sqlalchemy.orm import Session
 
+from app.browsing.sites import site_of
 from app.db.session import WalletItem
 from app.vault import user_keys
 
@@ -38,20 +39,16 @@ PAYMENT_SITES = (
     "razorpay.com", "payu.in", "payumoney.com", "ccavenue.com", "billdesk.com", "paytm.com", "paytm.in",
     "phonepe.com", "juspay.in", "cashfree.com", "stripe.com", "paypal.com", "amazonpay.in", "pinelabs.com",
 )
-_SECOND_LEVEL = {"co", "com", "net", "org", "gov", "ac", "edu", "res", "gen", "firm", "ind"}
 
 
 class WalletError(ValueError):
     """Something the person (or the agent) can fix; safe to show."""
 
 
-def site_of(url_or_host: str) -> str:
-    """The registrable domain: https://www.amazon.in/x -> amazon.in, pay.irctc.co.in -> irctc.co.in."""
-    host = (urlsplit(url_or_host).hostname if "//" in url_or_host else url_or_host) or ""
-    parts = host.lower().strip(".").split(".")
-    if len(parts) >= 3 and parts[-2] in _SECOND_LEVEL:
-        return ".".join(parts[-3:])
-    return ".".join(parts[-2:])
+def insecure(page_url: str) -> str | None:
+    """Why nothing secret may be typed on this page: it isn't encrypted, so anyone on the way could read or replace
+    it. None if it is https."""
+    return None if urlsplit(page_url).scheme == "https" else "the page isn't secure (not https)"
 
 
 def _luhn(number: str) -> bool:
@@ -166,6 +163,8 @@ def erase_owner(session: Session, owner: str) -> int:
 def allowed_on(kind: str, data: dict, page_url: str) -> str | None:
     """None if this detail may be typed on this page, else why not."""
     site = site_of(page_url)
+    if kind in ("login", "card", "upi") and (why := insecure(page_url)):
+        return why
     if kind == "login":
         return None if site == data["site"] else f"this login is for {data['site']}, but the page is on {site}"
     if kind in ("card", "upi"):

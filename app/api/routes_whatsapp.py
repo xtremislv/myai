@@ -27,7 +27,7 @@ def verify_webhook(request: Request, session: Session = Depends(get_session)) ->
     params = request.query_params
     cfg = cloud.config(session)
     if (cfg is None or params.get("hub.mode") != "subscribe"
-            or not hmac.compare_digest(params.get("hub.verify_token", ""), cfg.verify_token)):
+            or not hmac.compare_digest(params.get("hub.verify_token", "").encode(), cfg.verify_token.encode())):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "verification failed")
     return PlainTextResponse(params.get("hub.challenge", ""))
 
@@ -40,9 +40,12 @@ def _config() -> cloud.Config | None:
 @router.post("/v1/whatsapp/webhook", include_in_schema=False)
 async def receive_webhook(request: Request) -> dict:
     """Answered at once (Meta retries slow answers); the messages are handled in the background."""
-    body = await request.body()
-    if len(body) > MAX_BODY:
-        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "too large")
+    body = bytearray()
+    async for chunk in request.stream():  # stops at the limit: anyone can post here, and it isn't checked yet
+        body += chunk
+        if len(body) > MAX_BODY:
+            raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "too large")
+    body = bytes(body)
     cfg = await run_in_threadpool(_config)
     if cfg is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "WhatsApp is not set up on this server")

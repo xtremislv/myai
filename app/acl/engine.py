@@ -10,7 +10,7 @@ Every decision is audit-logged and traced.
 """
 from __future__ import annotations
 
-import fnmatch
+import re
 
 from sqlalchemy.orm import Session
 
@@ -24,8 +24,11 @@ def _action_matches(policy_action: str, requested: Action) -> bool:
 
 
 def _resource_matches(policy_resource: str, urn: str) -> bool:
-    # Supports exact and glob (e.g. "object:reports/*").
-    return policy_resource == urn or fnmatch.fnmatch(urn, policy_resource)
+    # Exact, or "*" for any text (e.g. "object:reports/*"). Nothing else is special: "?" and "[...]" would let a
+    # policy's text say one thing and match another (audit 2026-12-29).
+    if "*" not in policy_resource:
+        return policy_resource == urn
+    return re.fullmatch(".*".join(map(re.escape, policy_resource.split("*"))), urn, re.DOTALL) is not None
 
 
 class ACLEngine:

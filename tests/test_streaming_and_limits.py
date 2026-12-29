@@ -271,22 +271,26 @@ def test_busy_department_is_explained_in_the_chat(api, monkeypatch):
 
 # ---- the limiter itself ----
 class FakeRedis:
+    """What RedisSlots' two scripts do, in Python (the scripts themselves run in test_slots_on_a_real_redis)."""
+
     def __init__(self):
-        self.values = {}
+        self.values, self.now = {}, 1000
 
-    def incr(self, name):
-        self.values[name] = self.values.get(name, 0) + 1
-        return self.values[name]
+    def eval(self, script, _keys, name, *args):
+        held = self.values.setdefault(name, {})
+        for holder in [h for h, until in held.items() if until <= self.now]:
+            del held[holder]
+        if script is concurrency._ACQUIRE:
+            limit, seconds, holder = args
+            if len(held) >= limit:
+                return 0
+        else:
+            seconds, holder = args
+        held[holder] = self.now + seconds
+        return 1
 
-    def decr(self, name):
-        self.values[name] = self.values.get(name, 0) - 1
-        return self.values[name]
-
-    def expire(self, name, seconds):
-        self.ttl = seconds
-
-    def delete(self, name):
-        self.values.pop(name, None)
+    def zrem(self, name, holder):
+        self.values.get(name, {}).pop(holder, None)
 
 
 @pytest.mark.parametrize("make", [InMemorySlots, lambda: RedisSlots(FakeRedis())])
@@ -307,20 +311,46 @@ def test_refused_slot_does_not_use_up_capacity():
         for _ in range(5):
             with limiter.slot("k", 1) as free:
                 assert not free
-    assert redis.values == {}
+    assert not any(redis.values.values())
 
 
-def test_redis_counts_expire_in_case_a_process_crashes():
+def test_a_crashed_holder_expires_and_a_long_run_keeps_its_place():
     redis = FakeRedis()
-    RedisSlots(redis).acquire("k", 1)
-    assert redis.ttl == concurrency.SLOT_TTL_SECONDS
+    slots = RedisSlots(redis)
+    assert slots.acquire("k", 1, "long run")
+    redis.now += concurrency.SLOT_TTL_SECONDS - 1
+    slots.renew("k", "long run")
+    redis.now += concurrency.SLOT_TTL_SECONDS - 1
+    assert not slots.acquire("k", 1, "other")  # still held: it was renewed
+    redis.now += 2
+    assert slots.acquire("k", 1, "other")      # the holder is gone: not renewed
+    slots.release("k", "long run")             # a late release doesn't take the other's place away
+    assert not slots.acquire("k", 1, "third")
+
+
+def test_slots_on_a_real_redis():
+    """The Lua scripts, on a throwaway Redis: skipped without REDIS_TEST_URL."""
+    import os
+
+    url = os.environ.get("REDIS_TEST_URL")
+    if not url:
+        pytest.skip("needs REDIS_TEST_URL")
+    import redis
+
+    slots = RedisSlots(redis.Redis.from_url(url))
+    assert slots.acquire("t", 2, "a") and slots.acquire("t", 2, "b") and not slots.acquire("t", 2, "c")
+    slots.renew("t", "a")
+    slots.release("t", "b")
+    assert slots.acquire("t", 2, "c")
+    slots.release("t", "a")
+    slots.release("t", "c")
 
 
 class DownRedis:
-    def acquire(self, key, limit):
+    def acquire(self, key, limit, holder):
         raise ConnectionError("redis is down")
 
-    def release(self, key):
+    def release(self, key, holder):
         raise AssertionError("must release to the backend that gave the slot")
 
 
@@ -334,7 +364,7 @@ def test_redis_outage_still_limits():
 
 def test_redis_going_down_mid_run_does_not_break_the_request():
     class Dies(RedisSlots):
-        def release(self, key):
+        def release(self, key, holder):
             raise ConnectionError("redis went down")
 
     with ConcurrencyLimiter(Dies(FakeRedis())).slot("k", 1) as free:
@@ -348,7 +378,7 @@ def test_in_memory_limit_holds_under_threads():
 
     def _try():
         barrier.wait()
-        if slots.acquire("k", 3):
+        if slots.acquire("k", 3, threading.current_thread().name):
             wins.append(1)
 
     workers = [threading.Thread(target=_try) for _ in range(8)]

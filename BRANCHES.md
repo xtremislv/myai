@@ -16,6 +16,7 @@ main                 6ee1b2e  first commit (the original Docker-based platform)
                      └─ whatsapp-otp  (OTPs sent on WhatsApp go into the page, never to the model)
                          └─ payments  (card form, payment frames, Pay buttons and UPI QR on WhatsApp, company cards)
                              └─ gadget-ratings  (the assistant reads the team's Gadget Rating catalogue)
+                                 └─ audit-fixes  (fixes for the 2026-12-29 security and bug audit)
 ```
 
 `android-app` contains all of `server-native-setup` (merged in on 2026-11-10), so folding it back is a
@@ -32,6 +33,7 @@ fast-forward as long as nothing new lands on `server-native-setup` first.
 | `whatsapp-otp` | `obscura-browser` @ eece1f8 | One-time codes on WhatsApp typed into the page without the model (`docs/WHATSAPP.md`) | Live 2026-12-23 |
 | `payments` | `whatsapp-otp` @ 5952eb1 | Paying: secure card form (app and WhatsApp link), frames, Pay / Cancel on WhatsApp, UPI QR, company cards approved by Accounts | Live 2026-12-23 |
 | `gadget-ratings` | `payments` @ 0c6b8f0 | Tool `gadget_ratings`: the team's Gadget Rating catalogue and scores, read-only | Live checkout since 2026-12-24 |
+| `audit-fixes` | `gadget-ratings` @ 8e808d0 | Fixes for the audit of 2026-12-29 (`tests/test_audit_fixes.py`, `docs/recovery/LOG.md`) | Pushed 2026-12-29, **not live yet** |
 | `whatsapp-bot` | `claude-api-migration` @ cdcd0e6 | The assistant on WhatsApp (Cloud API): `docs/WHATSAPP.md` | New 2026-11-17 |
 
 ## `whatsapp-bot` (2026-11-17): what changed

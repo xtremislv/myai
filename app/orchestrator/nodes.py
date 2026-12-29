@@ -15,7 +15,8 @@ from app.config import get_settings
 from app.db.session import SessionLocal
 from app.departments.packs import critical_tools, is_finance_call, needs_go_ahead
 from app.llm import client as llm
-from app.observability import graph_node_total, tracer
+from app.llm.anthropic_backend import CUT_OFF
+from app.observability import graph_node_total, tracer, where
 from app.orchestrator import links, toolsel
 from app.orchestrator.clock import with_now
 from app.orchestrator.context import with_attachments, with_dashboards
@@ -221,6 +222,9 @@ BUDGET_NOTE = (
 )
 EMPTY_NUDGE = "Your last reply was empty. Call a tool, or answer the request in plain text."
 DEFERRED = "NOT RUN: this call needs approval, so it runs on its own. Call it again in your next step."
+# The same call means something new each time: the next screenful, or a page that was still loading. The rounds a
+# request may take still bound them.
+REPEATABLE = frozenset({"browser_scroll", "browser_read", "browser_back", "job_status"})
 REPEATED = "NOT RUN: you just made this exact call. Use its result above instead of calling it again."
 FAILED_BEFORE = ("NOT RUN: this exact call already failed in this request (see its ERROR above). Don't repeat it: "
                  "use another tool, ask the person, or explain what stopped you.")
@@ -253,6 +257,9 @@ def run_tool(state: dict[str, Any], name: str | None, args: Any) -> Any:
     if fn is None:
         return f"ERROR: tool '{name}' not available to this department"
     signature = inspect.signature(fn)
+    if args == CUT_OFF:
+        return (f"ERROR: this call to '{name}' was cut off at the length limit, so it did not run. Make it shorter: "
+                "for a long text, write the first part and add the rest with append_file.")
     try:
         if not isinstance(args, dict):
             raise TypeError("args must be a JSON object")
@@ -278,8 +285,8 @@ def run_tool(state: dict[str, Any], name: str | None, args: Any) -> Any:
     try:
         _notify_admin_finance(state, name, args)  # inside the try: no notice, no tool call
         return fn(state, **args)
-    except Exception:  # noqa: BLE001 - one failing tool must not kill the run
-        logger.exception("tool %s failed", name)
+    except Exception as e:  # noqa: BLE001 - one failing tool must not kill the run
+        logger.error("tool %s failed: %s", name, where(e))
         return f"ERROR: tool '{name}' failed"
 
 
@@ -521,6 +528,8 @@ def calls_in(reply: str) -> list[dict[str, Any]]:
     native = getattr(reply, "tool_calls", None)
     if native:
         return native
+    if llm.using_claude():  # always calls natively: text shaped like a call is text (it may quote a web page)
+        return []
     parsed = _parse_tool_call(reply)
     if parsed is None:
         return []
@@ -632,7 +641,7 @@ def execute_calls(state: dict[str, Any], calls: list[dict[str, Any]]) -> tuple[l
         name, args, sig = call["name"], call["args"], _signature(call)
         if sig in failed:
             result: Any = FAILED_BEFORE
-        elif sig in repeated or sig in seen:
+        elif (sig in repeated or sig in seen) and name not in REPEATABLE:
             result = REPEATED
         else:
             seen.add(sig)

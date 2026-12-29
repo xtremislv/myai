@@ -56,7 +56,8 @@ def parse(when: str, now: dt.datetime, zone: str) -> dt.datetime:
     # in 10 minutes / in 2 hours and 30 minutes / in 1.5 hours
     if text.startswith("in "):
         total = 0.0
-        for amount, unit in re.findall(r"(\d+(?:\.\d+)?|an?|half an?)\s*([a-z]+)", text[3:]):
+        # Whole words only: "2 hours and 30 minutes" once read "and" as "an" + "d", one more day.
+        for amount, unit in re.findall(r"(\d+(?:\.\d+)?|\bhalf an?\b|\ban?\b)\s*([a-z]+)", text[3:]):
             seconds = _UNITS.get(unit)
             if seconds is None:
                 raise ValueError(f"I can't read '{when}': {HELP}")
@@ -121,12 +122,25 @@ def parse(when: str, now: dt.datetime, zone: str) -> dt.datetime:
     return result.astimezone(dt.timezone.utc)
 
 
+def repeat_name(repeat: str) -> str:
+    """The repeat as people know it: "monthly:31" (see stored_repeat) is monthly."""
+    return repeat.partition(":")[0]
+
+
+def stored_repeat(repeat: str, due: dt.datetime, zone: str) -> str:
+    """What the reminder keeps. A monthly one from the 29th to the 31st keeps its day ("monthly:31"): after a short
+    month it goes back to it, instead of staying on the 28th."""
+    day = due.astimezone(ZoneInfo(zone)).day
+    return f"monthly:{day}" if repeat == "monthly" and day > 28 else repeat
+
+
 def next_occurrence(due: dt.datetime, repeat: str, zone: str) -> dt.datetime | None:
     """The following time a repeating reminder is due, keeping the same local clock time."""
     if repeat in ("", "none"):
         return None
     tz = ZoneInfo(zone)
     local = due.astimezone(tz)
+    repeat, _, wanted_day = repeat.partition(":")
     if repeat == "daily":
         nxt = local + dt.timedelta(days=1)
     elif repeat == "weekly":
@@ -138,7 +152,7 @@ def next_occurrence(due: dt.datetime, repeat: str, zone: str) -> dt.datetime | N
     elif repeat == "monthly":
         month = local.month % 12 + 1
         year = local.year + (local.month == 12)
-        day = local.day
+        day = int(wanted_day) if wanted_day.isdigit() else local.day
         while True:
             try:
                 nxt = local.replace(year=year, month=month, day=day)

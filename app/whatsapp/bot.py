@@ -34,7 +34,9 @@ from app.whatsapp import format as fmt
 
 logger = logging.getLogger(__name__)
 
-EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="whatsapp")
+EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="whatsapp")
+# Apart from the answers, which can take minutes: a few long ones must not hold up reminders or an approval.
+SENDS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="whatsapp-send")
 LINK_RE = re.compile(r"^[\s*_]*link\b[\s:#*_-]*(\d(?:[\s-]?\d){5})[\s*_.]*$", re.I)  # "LINK 123456", "link: 123 456"
 APPROVAL_BUTTON = re.compile(r"ap:([0-9a-f]{32}):([yn])")
 SEEN_SECONDS = 8 * 86400  # Meta retries undelivered webhooks for up to 7 days
@@ -60,6 +62,7 @@ ASK_BUTTON = "ask:"
 PAY_BUTTON = "pay:"
 PAY_RE = re.compile(r"pay:([0-9a-f]{16}):([yn])")
 PAY_SECONDS = 15 * 60
+PAY_TEXT = 700  # longer details go in a message of their own above the buttons
 VOICE_MAX = 12 * 1024 * 1024  # as the app's voice input (routes_voice.MAX_BYTES)
 DOC_MAX = 20 * 1024 * 1024
 NSFW_SAMPLE_CHARS = 4000
@@ -94,7 +97,9 @@ def _once(key: str, seconds: int) -> bool:
 def _submit(fn, *args) -> None:
     """Each task in a fresh context: worker threads are reused, and context vars (channel, user_key) must not
     carry over from one person's message to the next."""
-    EXECUTOR.submit(contextvars.Context().run, _guarded, fn, *args)
+    pool = SENDS if fn in (_send_approval, _tell, _notify) or (
+        fn is _received and APPROVAL_BUTTON.fullmatch(_text_of(args[0])[1])) else EXECUTOR
+    pool.submit(contextvars.Context().run, _guarded, fn, *args)
 
 
 def _guarded(fn, *args) -> None:
@@ -119,9 +124,72 @@ def handle_payload(payload: dict[str, Any]) -> int:
     queued = 0
     for message in cloud.incoming(payload):
         if _once(f"wa:seen:{message['id']}", SEEN_SECONDS):
-            _submit(handle_message, message)
+            _waiting(message, True)
+            _submit(_received, message)
             queued += 1
     return queued
+
+
+# Messages taken on and not answered yet: Meta was told "received", so it won't send them again. Kept in Redis as
+# message id -> the sender's number (never the text), for report_interrupted after a restart.
+WAITING = "wa:waiting"
+RESTARTED = "I was restarted before I finished your last message. Please send it again."
+
+
+def _waiting(message: dict, on: bool) -> None:
+    from app.llm.model_manager import ledger
+
+    r = ledger._r()
+    if r is None:
+        return
+    try:
+        if on:
+            r.hset(WAITING, message["id"], message["from"])
+        else:
+            r.hdel(WAITING, message["id"])
+    except Exception:  # noqa: BLE001 - only the note after a restart is lost
+        logger.warning("whatsapp: waiting message not noted")
+
+
+def _received(message: dict) -> None:
+    """handle_message, and an answer also when it fails before getting anywhere (the database down, say)."""
+    try:
+        handle_message(message)
+    except Exception as e:  # noqa: BLE001 - the type only: the text could quote the message
+        logger.error("whatsapp message failed: %s", type(e).__name__)
+        with SessionLocal() as session:
+            cfg = cloud.config(session)
+            known = links.by_phone(session, message["from"]) is not None
+        if cfg is not None and known:
+            _send(cfg, message["from"], FAILED)
+    finally:
+        _waiting(message, False)
+
+
+def report_interrupted() -> int:
+    """At startup: tell the people whose messages the last stop cut off. They aren't run again by themselves: one may
+    have been part-way through something."""
+    from app.llm.model_manager import ledger
+
+    r = ledger._r()
+    if r is None:
+        return 0
+    try:
+        pipe = r.pipeline()
+        pipe.hvals(WAITING)
+        pipe.delete(WAITING)
+        phones = {p.decode() if isinstance(p, bytes) else str(p) for p in pipe.execute()[0]}
+    except Exception:  # noqa: BLE001
+        return 0
+    if not phones:
+        return 0
+    with SessionLocal() as session:
+        cfg = cloud.config(session)
+        rows = [links.by_phone(session, p) for p in phones]
+        known = [row.phone for row in rows if row is not None and links.in_window(row)]
+    for phone in known if cfg is not None else []:
+        SENDS.submit(_send, cfg, phone, RESTARTED)
+    return len(known)
 
 
 def _text_of(message: dict) -> tuple[str, str]:
@@ -173,6 +241,8 @@ def handle_message(message: dict, *, runner=None) -> None:
 def _prepare(session: Session, cfg: cloud.Config, phone: str, link, user: User, message: dict, text: str):
     """(user id, thread, text to answer, words heard, pictures, words seen) for a message, or None when it was dealt
     with here (a code, a command, a file kept for later, something unreadable)."""
+    from app.whatsapp import codes
+
     if message.get("type") == "text":
         step = _code_step(cfg, phone, user.id, text)
         if step is True:
@@ -185,11 +255,21 @@ def _prepare(session: Session, cfg: cloud.Config, phone: str, link, user: User, 
         if got is None:
             return None
         text, heard = got
+        step = _code_step(cfg, phone, user.id, codes.spoken(text) if heard else text)  # said aloud, or as a caption
+        if step is True:
+            return None
+        if step:
+            text, heard = step, ""
     elif message.get("type") in ("image", "video"):
         got = _visual(session, cfg, phone, link, message)
         if got is None:
             return None
         text, images, seen = got
+        if (message.get(message["type"]) or {}).get("caption"):
+            step = _code_step(cfg, phone, user.id, text)
+            if step is True:
+                return None
+            text = step or text
     elif message.get("type") not in ("text", "interactive", "button") or not text.strip():
         _send(cfg, phone, ONLY_TEXT)
         return None
@@ -241,7 +321,7 @@ def _code_step(cfg: cloud.Config, phone: str, user_id: str, text: str) -> bool |
         return None
     prompt = codes.take(user_id)
     if prompt is None:
-        if codes.asked_lately(user_id):
+        if codes.late(user_id, text):
             _send(cfg, phone, CODE_LATE)
             return True
         return None  # no prompt lately: an ordinary message with a number in it
@@ -249,6 +329,7 @@ def _code_step(cfg: cloud.Config, phone: str, user_id: str, text: str) -> bool |
     if why:
         _send(cfg, phone, CODE_FAILED.format(why=why))
         return True
+    codes.used(user_id)
     _send(cfg, phone, "Code entered.")
     return CODE_ENTERED.format(ref=prompt["ref"], site=prompt["site"])
 
@@ -257,7 +338,7 @@ def _enter_code(user_id: str, prompt: dict, code: str) -> str:
     """Type the code into the prompt's field: "" when done, else why not (never the code)."""
     from app.browsing import logins
     from app.browsing.browser import SECRET_NOT_ENTERED, BrowserError, browser
-    from app.wallet import site_of
+    from app.wallet import insecure, site_of
 
     b = browser()
     key = logins.session_key(user_id, prompt["scope"])
@@ -265,7 +346,7 @@ def _enter_code(user_id: str, prompt: dict, code: str) -> str:
         return "the browser had closed"
 
     def same_site(url: str) -> str | None:
-        return None if site_of(url) == prompt["site"] else "the page had moved to another site"
+        return insecure(url) if site_of(url) == prompt["site"] else "the page had moved to another site"
 
     try:
         done = b.call(b.fill_value, key, int(prompt["ref"]), code, same_site, True)
@@ -317,7 +398,9 @@ def _ask_to_pay(cfg: cloud.Config, user_id: str, thread: str, phone: str, confir
     shortstore.put(f"wa:pay:{nonce}", json.dumps({"user": user_id, "thread": thread, "sig": _sig(pending["args"])}),
                    PAY_SECONDS)
     lines = [str(confirm.details.get(k, "")).strip() for k in ("summary", "label")]
-    caption = (f"*{confirm.title}*\n" + "\n".join(x for x in lines if x))[:900] + (
+    what = f"*{confirm.title}*\n" + "\n".join(x for x in lines if x)
+    whole = [what] if len(what) <= PAY_TEXT else fmt.chunks(what)  # they agree to all of it, so they see all of it
+    caption = (what if len(what) <= PAY_TEXT else f"*{confirm.title}*\nThe full details are in the message above.") + (
         "\n\nCheck the page above. Tap *Pay* to go ahead (the button works once, for 15 minutes), or *Cancel*.")
     picture = None
     b = browser()
@@ -331,6 +414,9 @@ def _ask_to_pay(cfg: cloud.Config, user_id: str, thread: str, phone: str, confir
     try:
         if picture is not None:
             cloud.send_image(cfg, phone, picture, "The page now")
+        if len(what) > PAY_TEXT:
+            for part in whole:
+                cloud.send_text(cfg, phone, part)
         cloud.send_buttons(cfg, phone, caption, [(f"{PAY_BUTTON}{nonce}:y", yes), (f"{PAY_BUTTON}{nonce}:n", "Cancel")])
     except (cloud.CloudError, Exception) as e:  # noqa: BLE001
         logger.warning("whatsapp pay buttons failed: %s %s", type(e).__name__, getattr(e, "code", ""))
@@ -365,6 +451,9 @@ def _answer_pay(cfg: cloud.Config, user_id: str, thread: str, phone: str, button
         return
     approve = match.group(2) == "y"
     subject, key = _subject_and_key(user_id)
+    with SessionLocal() as session:
+        link = links.get(session, user_id)
+        files = links.files_context(session, link) if link is not None else None
     pending = execution.private_pending(subject, thread, key)
     if pending is None or pending["tool"] != "browser_commit" or _sig(pending["args"]) != ask["sig"]:
         _send(cfg, phone, "That step is no longer waiting, so nothing was clicked.")
@@ -388,7 +477,8 @@ def _answer_pay(cfg: cloud.Config, user_id: str, thread: str, phone: str, button
             _send(cfg, phone, "Going ahead…" if approve else "Cancelled: nothing was clicked.")
             resume = runner or execution.resume_private
             result = resume(subject, thread, key, approved=approve, tool=pending["tool"], args=pending["args"],
-                            mode=pending["mode"], reason="" if approve else "the person tapped Cancel")
+                            mode=pending["mode"], reason="" if approve else "the person tapped Cancel",
+                            attachments=files)
         out = routes_chat._private_reply(thread, pending["mode"], result)
         ok = True
     except execution.StaleApproval:
@@ -740,6 +830,9 @@ def _button(session: Session, cfg: cloud.Config, phone: str, user: User, button:
               else "Only the admin can approve requests.")
         return
     approve = match.group(2) == "y"
+    if approve and pending is not None and approvals_store.needs_someone_else(session, pending, user.id):
+        _send(cfg, phone, "You raised this payment: another Accounts member has to approve it.")
+        return
     row, won = approvals_store.decide(session, match.group(1), approve=approve, decided_by=user.id,
                                       reason="decided on WhatsApp")
     if row is None:
@@ -753,6 +846,9 @@ def _button(session: Session, cfg: cloud.Config, phone: str, user: User, button:
     if approve:
         _send(cfg, phone, {"ok": "Done.", "pending_approval": "It needs another approval (sent to you)."}.get(
             result.outcome, f"It didn't finish: {result.reason[:300]}" if result.reason else "It didn't finish."))
+
+
+APPROVAL_ARGS = 500  # the details that fit a button message (1024 characters in all)
 
 
 def approval_requested(session: Session, approval) -> None:
@@ -769,13 +865,20 @@ def approval_requested(session: Session, approval) -> None:
     if not targets:
         return
     requester = session.get(User, approval.subject_id)
-    args = ", ".join(f"{k}: {str(v)[:80]}" for k, v in (approval.tool_args or {}).items() if v not in ("", None))
+    args = "\n".join(f"{k}: {v}" for k, v in (approval.tool_args or {}).items() if v not in ("", None))
+    # They approve exactly these details, so only whole ones get an Approve button.
+    whole = len(args) <= APPROVAL_ARGS
+    if not whole:
+        args = args[:APPROVAL_ARGS] + "… (cut short: open Approvals in the TW-ai app to read all of it and approve)"
+    message = approval.message if len(approval.message) <= 200 else approval.message[:200] + "… (cut short)"
     body = (f"*Approval needed* ({approval.department})\nFrom: {requester.username if requester else approval.subject_id}\n"
-            f"Action: {approval.tool}" + (f"\n{args[:500]}" if args else "") + f"\n\nRequest: {approval.message[:300]}")
-    _submit(_send_approval, session.get_bind(), approval.id, f"{approval.tool} for {approval.department}", body, targets)
+            f"Action: {approval.tool}" + (f"\n{args}" if args else "") + f"\n\nRequest: {message}")
+    _submit(_send_approval, session.get_bind(), approval.id, f"{approval.tool} for {approval.department}", body, targets,
+            whole)
 
 
-def _send_approval(bind, approval_id: str, short: str, body: str, targets: list[tuple[str, str]]) -> None:
+def _send_approval(bind, approval_id: str, short: str, body: str, targets: list[tuple[str, str]],
+                   whole: bool = True) -> None:
     with Session(bind=bind) as session:
         cfg = cloud.config(session)
         if cfg is None:
@@ -786,7 +889,8 @@ def _send_approval(bind, approval_id: str, short: str, body: str, targets: list[
                 continue
             if links.in_window(row):
                 try:
-                    cloud.send_buttons(cfg, phone, body, [(f"ap:{approval_id}:y", "Approve"), (f"ap:{approval_id}:n", "Reject")])
+                    cloud.send_buttons(cfg, phone, body, [(f"ap:{approval_id}:y", "Approve")] * whole
+                                       + [(f"ap:{approval_id}:n", "Reject")])
                     continue
                 except cloud.CloudError as e:
                     if e.code != cloud.OUTSIDE_WINDOW:

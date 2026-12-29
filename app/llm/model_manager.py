@@ -89,13 +89,17 @@ def models() -> dict[str, str]:
 
 def targets() -> dict[str, float]:
     raw = dict(zip(TIERS, (0.50, 0.35, 0.10, 0.05)))
+    given = {}
     for part in (_settings().llm_tier_targets or "").split(","):
         name, _, value = part.partition("=")
         if name.strip() in raw and value.strip():
             try:
-                raw[name.strip()] = float(value) / (100 if float(value) > 1 else 1)
+                given[name.strip()] = float(value)
             except ValueError:
                 pass
+    # Percentages or fractions, all in the same unit: "deep=1" beside "light=60" is 1%, not everything.
+    unit = 100 if any(v > 1 for v in given.values()) else 1
+    raw.update({k: v / unit for k, v in given.items()})
     total = sum(raw.values()) or 1
     return {k: v / total for k, v in raw.items()}
 
@@ -279,11 +283,13 @@ def steer(tier: str, reason: str, task: str, summary: dict[str, Any]) -> tuple[s
         if tier == "standard" and not task.startswith(ANSWER_TASKS):
             return "light", f"{reason}; budget used up"
         return tier, reason
-    if state == "economy" and tier in ("deep", "complex"):
+    stepped = state == "economy" and tier in ("deep", "complex")
+    if stepped:
         tier, reason = _down(tier), f"{reason}; economy (month projected over budget)"
     if summary["total_calls"] >= MIN_SAMPLE:
         share, target = summary["share"], summary["targets"]
-        while tier != "light" and share[tier] > target[tier] + TOLERANCE:
+        # One tier down in all: deep work never ends up on the light model because every tier is a little over.
+        if not stepped and tier != "light" and share[tier] > target[tier] + TOLERANCE:
             tier, reason = _down(tier), f"{reason}; {tier} over its {target[tier]:.0%} share"
         if (tier == "standard" and not task.startswith(ANSWER_TASKS)
                 and share["light"] < target["light"] - TOLERANCE):

@@ -56,7 +56,12 @@ _ACTIONS = {"read": Action.READ, "write": Action.WRITE, "list": Action.LIST, "de
 
 
 def _subject(state: dict[str, Any]) -> Subject:
-    return Subject(id=state.get("subject_id", "anonymous"), roles=tuple(state.get("subject_roles", [])))
+    from app.orchestrator.context import live_roles
+
+    roles, now = tuple(state.get("subject_roles", [])), live_roles.get()
+    if now is not None:  # an approved action, carried on later: only roles they still have
+        roles = tuple(r for r in roles if r in now)
+    return Subject(id=state.get("subject_id", "anonymous"), roles=roles)
 
 
 def _enforce(state: dict[str, Any], action: str, rtype: str, rid: str) -> str | None:
@@ -912,7 +917,7 @@ def _resolve_template(state: dict[str, Any], name: str):
 
         for f in attachment_files.get() or []:
             if wanted.lower() in (f["name"].lower(), _stem(f["name"])):
-                return f["name"], f["data"], "attached to this chat"
+                return f["name"], f["data"], ATTACHED
         found = _my_files(state, "read")
         if isinstance(found, str):
             return found
@@ -990,6 +995,9 @@ def read_template(state: dict[str, Any], name: str) -> str:
                  + (" (items = a list of objects, one per table row)" if "items" in names else "") + ".\n")
     else:
         head += "No placeholders: it is an example. New documents follow its structure with your data.\n"
+    if origin == ATTACHED:  # a tool result is kept with the chat for good, an attachment for 3 days
+        return untrusted(f"the template {filename}", head + "\nIts text is with the attached files in the person's "
+                         "message (if it isn't there in full, read it with summarize_large).")
     return untrusted(f"the template {filename}", head + "\n" + extract_clip(text))
 
 
@@ -1184,7 +1192,9 @@ def set_reminder(
             row, due = service.create(session, owner, when, text, repeat=repeat, email=email)
         except ValueError as e:
             return f"ERROR: {e}"
-        rid, again = row.id[:8], "" if row.repeat == "none" else f", repeating {row.repeat}"
+        from app.reminders.when import repeat_name as when_repeats
+
+        rid, again = row.id[:8], "" if row.repeat == "none" else f", repeating {when_repeats(row.repeat)}"
     return f"Reminder {rid} set for {due}{again}: {text}" + (" (also by email)" if email else "")
 
 
@@ -1260,10 +1270,21 @@ def _search_api() -> tuple[str, str] | None:
 # Once a conversation holds someone's mail or files, an instruction hidden in an email or a web
 # page could tell the agent to put that data into a URL or a search query. After such data has
 # been read, web tools refuse links, searches and typed text long enough to carry much of it.
-PRIVATE_DATA_TOOLS = frozenset({"read_mail", "search_mail", "open_mail", "summarize_mail", "read_file", "summarize_large", "mail_to_sheet"})
+# Anything that can put a person's or a department's data in the conversation (audit 2026-12-29: shares, documents,
+# secrets, templates, records and what code printed from files were missing).
+PRIVATE_DATA_TOOLS = frozenset({
+    "read_mail", "search_mail", "open_mail", "summarize_mail", "mail_to_sheet", "read_file", "summarize_large",
+    "read_document", "get_secret", "shared_with_me", "open_shared", "read_template", "create_from_template",
+    "run_python", "balance_lookup", "review_report", "list_reminders", "scout_findings",
+})
 MAX_QUERY_AFTER_PRIVATE = 150
-MAX_URL_DATA_AFTER_PRIVATE = 100  # characters of query string + fragment
-MAX_URL_AFTER_PRIVATE = 300
+MAX_URL_DATA_AFTER_PRIVATE = 100  # characters of an address beyond its site: subdomain, path, query and fragment
+# Tools whose results come from strangers: a link found whole in one holds only what they wrote themselves.
+OUTSIDE_TOOLS = frozenset({
+    "web_search", "news_search", "scholar_search", "product_search", "product_page", "gadget_search", "fetch_page",
+    "scrape_page", "forum_search", "github_search", "read_thread", "youtube_search", "youtube_channel",
+    "youtube_video", "gadget_ratings", "browser_open", "browser_read", "read_mail", "search_mail", "open_mail",
+})
 LEAK_REFUSAL = ("ERROR: blocked to protect private data: this conversation has read mail or files, so links, "
                 "searches and typed text that could carry that data out are kept short. Use a shorter "
                 "search, or a plain link without long parameters.")
@@ -1297,12 +1318,26 @@ def _leaks(state: dict[str, Any], *, url: str = "", text: str = "") -> bool:
         return False
     if text and len(text) > MAX_QUERY_AFTER_PRIVATE and not _persons_own_words(state, text):
         return True
-    if url:
-        from urllib.parse import urlsplit
+    return bool(url) and _url_data(url) > MAX_URL_DATA_AFTER_PRIVATE and not _found_link(state, url.strip())
 
-        parts = urlsplit(url.strip())
-        if len(url) > MAX_URL_AFTER_PRIVATE or len(parts.query) + len(parts.fragment) > MAX_URL_DATA_AFTER_PRIVATE:
-            return True
+
+def _url_data(url: str) -> int:
+    """How much of an address the caller chose freely: all of it but the scheme and the registered site."""
+    from app.browsing.sites import site_of
+
+    url = url.strip()
+    rest = url.split("://", 1)[-1]
+    return len(rest) - len(site_of(url if "://" in url else f"https://{url}"))
+
+
+def _found_link(state: dict[str, Any], url: str) -> bool:
+    """True if this exact address was given by the person or found in a page, a search result or an email."""
+    whole = re.compile(re.escape(url) + r"(?![\w%/?&=#~+-])")
+    for m in state.get("messages", []):
+        if m.get("role") == "user" or (m.get("role") == "tool" and m.get("name") in OUTSIDE_TOOLS):
+            text = str(m.get("content") or "")
+            if whole.search(text) or whole.search(text.replace("&amp;", "&")):
+                return True
     return False
 
 
@@ -2414,6 +2449,9 @@ def start_background_task(
 
 
 # ---- interactive browser: one isolated session per person ----
+ATTACHED = "attached to this chat"  # where _template_source found a template
+
+
 def _browser_scope(state: dict[str, Any]) -> tuple[str, bytes | None]:
     """(scope, key for saved logins): the department, or "private" with the person's own key.
     Private chat gets its own browser session, so cookies never cross between private and work."""
@@ -2426,18 +2464,34 @@ def _browser_scope(state: dict[str, Any]) -> tuple[str, bytes | None]:
     return ("whatsapp", None) if channel.get() == "whatsapp" else ("private", user_key.get())
 
 
+# One person's chats share one browser (and its sign-ins). This is the chat that used it last: another chat's numbers,
+# and a "Place order" confirmed there, belong to a page that is gone (audit 2026-12-29).
+_browser_used_by: dict[str, str] = {}
+OTHER_CHAT_BROWSED = ("ERROR: another chat of this person has used the browser since, so the page isn't the one you "
+                      "saw. Nothing was clicked or typed. Open your page again with browser_open, check it, and carry "
+                      "on from there (a confirmation must be asked for again).")
+
+
 def _browse(state: dict[str, Any], action: str, method: str, *args) -> str:
     commit_resource = "commit" if (state.get("scratchpad") or {}).get("department") else "commit-private"
     if (err := _enforce(state, action, "web", "browse" if action == "read" else commit_resource)) is not None:
         return err
     from app.browsing import logins
     from app.browsing.browser import browser
+    from app.orchestrator.context import run_thread
 
     b = browser()
     scope, key_for_logins = _browser_scope(state)
     owner = _subject(state).id
+    thread = run_thread.get()
 
     def go() -> str:
+        name = logins.session_key(owner, scope)
+        last = _browser_used_by.get(name) if b.has(name) else None
+        if method not in ("open", "read") and thread and last and last != thread:
+            return OTHER_CHAT_BROWSED
+        if thread:
+            _browser_used_by[name] = thread
         key = logins.open_session(owner, scope, key_for_logins)  # with the person's saved logins
         result = b.call(getattr(b, method), key, *args)
         logins.persist(owner, scope, key_for_logins, force=action == "write")
@@ -2611,9 +2665,16 @@ def _input_bytes(state: dict[str, Any], path: str) -> tuple[str, bytes] | str:
     from app.orchestrator.context import attachment_files
 
     path = path.strip()
-    for f in attachment_files.get() or []:
-        if f["name"] == path or f["name"] == path.rsplit("/", 1)[-1]:
-            return f["name"], f["data"]
+    attached = {f["name"]: f["data"] for f in attachment_files.get() or []}
+    if path in attached:
+        return path, attached[path]
+    # A path with a folder means a saved file; an attachment of the same name only if there is no such file.
+    got = _saved_bytes(state, path)
+    base = path.rsplit("/", 1)[-1]
+    return (base, attached[base]) if isinstance(got, str) and base in attached else got
+
+
+def _saved_bytes(state: dict[str, Any], path: str) -> tuple[str, bytes] | str:
     if _private(state):
         found = _my_files(state, "read")
         if isinstance(found, str):
@@ -2671,12 +2732,18 @@ def run_python(state: dict[str, Any], code: str, files: str = "", save_to: str =
 
     if (err := _enforce(state, "write", "compute", "python")) is not None:
         return err
-    inputs: dict[str, bytes] = {}
+    found: dict[str, bytes] = {}
     for path in [p.strip() for p in files.split(",") if p.strip()][:10]:
         got = _input_bytes(state, path)
         if isinstance(got, str):
             return got
-        inputs[got[0].rsplit("/", 1)[-1]] = got[1]
+        found[got[0]] = got[1]
+    names = [p.rsplit("/", 1)[-1] for p in found]
+    twice = {n for n in names if names.count(n) > 1}  # 2024/sales.csv and 2025/sales.csv: both, told apart
+    inputs = {(path.replace("/", "_") if name in twice else name): data
+              for (path, data), name in zip(found.items(), names)}
+    if len(inputs) < len(found):
+        return "ERROR: two of these files would get the same name. Copy one to another name and use that."
     try:
         result = sandbox.run(code, inputs)
     except (ValueError, sandbox.SandboxUnavailable) as e:
@@ -2704,7 +2771,8 @@ def run_python(state: dict[str, Any], code: str, files: str = "", save_to: str =
     if not parts:
         parts.append("The code ran and printed nothing. print() the results you need.")
     if inputs:
-        parts.insert(0, f"(input files: {', '.join('input/' + n for n in inputs)})")
+        parts.insert(0, f"(input files: {', '.join('input/' + n for n in inputs)}"
+                     + ("; files with the same name have their folder in front)" if twice else ")"))
     return "\n\n".join(parts)
 
 

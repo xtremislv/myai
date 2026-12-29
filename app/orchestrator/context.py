@@ -69,6 +69,16 @@ tool_groups: ContextVar[tuple[str, frozenset[str] | None] | None] = ContextVar("
 user_key: ContextVar[bytes | None] = ContextVar("user_key", default=None)
 
 
+# The requester's roles as they are now, while an approved action is carried on (request_manager.router): the
+# checkpoint holds the roles they had when they asked. None = the state's own roles count.
+live_roles: ContextVar[tuple[str, ...] | None] = ContextVar("live_roles", default=None)
+
+
+# The conversation (checkpoint key) this run belongs to, set by execution: tells apart two chats that share one
+# browser (tools._browse).
+run_thread: ContextVar[str | None] = ContextVar("run_thread", default=None)
+
+
 # Where this turn's message came from: None for the web/Android app, "whatsapp" for the WhatsApp bot
 # (app/whatsapp/). On WhatsApp nobody can take over a live browser or type a secret, and the person's own
 # chat key isn't there, so tools_for() leaves those tools out and user_key stays None.

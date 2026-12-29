@@ -14,7 +14,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.auth.security import issue_token
-from app.db.session import AuditLog, Base, Report, get_session
+from app.db.session import AuditLog, Base, Report, User, get_session
 from app.departments.registry import seed_departments
 from app.llm import client as llm
 from app.main import app
@@ -45,6 +45,9 @@ def api(monkeypatch):
     Session = sessionmaker(bind=engine, expire_on_commit=False)
     with Session() as s:
         seed_departments(s)
+        for uid, roles in (("alice", ["account"]), ("lee", ["logistics"]), ("sam", ["logistics", "researcher"])):  # approved work runs only for someone still in the department
+            s.add(User(id=uid, username=f"{uid}-seeded", password_hash="x", roles=roles))
+        s.commit()
 
     def _get_session():
         with Session() as s:
@@ -188,7 +191,8 @@ def test_order_goes_to_accounts_and_the_requester_can_follow_it(api, monkeypatch
     assert api.client.post(f"/v1/inbox/{body['task_id']}/process", headers=ADMIN).status_code == 403  # not in Accounts
     api.client.post(f"/v1/inbox/{body['task_id']}/process", headers=ADMIN_IN_ACCOUNTS)
     [item] = api.client.get("/v1/chat/threads/t/requests", headers=LEE).json()
-    assert (item["state"], item["result"]) == ("done", "assistant reply")
+    # Accounts' run may hold Accounts' data: the requester learns only that it's handled (audit 2026-12-29).
+    assert item["state"] == "done" and "assistant reply" not in item["result"] and "handled" in item["result"]
 
 
 def _approval_flow(api, monkeypatch, headers=None):
@@ -390,7 +394,13 @@ def test_department_changes_are_checked(api):
 
 
 def test_changing_departments_keeps_the_admin_role(api):
-    user = _make_user(api, "boss", ("admin",))
+    user = _make_user(api, "boss", ("hr",))
+    refused = api.client.post("/v1/auth/users", headers=ADMIN,
+                              json={"username": "boss2", "password": "x" * 12, "roles": ["admin"]})
+    assert refused.status_code == 400  # the one admin is made on the server
+    with api.Session() as s:
+        s.get(User, user["id"]).roles = ["admin"]
+        s.commit()
     url = f"/v1/auth/users/{user['id']}/departments"
     assert api.client.put(url, headers=ADMIN, json={"departments": ["hr"]}).json()["roles"] == ["admin", "hr"]
 

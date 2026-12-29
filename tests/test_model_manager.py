@@ -22,6 +22,17 @@ def fresh(monkeypatch):
     return ledger
 
 
+@pytest.fixture
+def mid_month(monkeypatch):
+    """The 15th: near a month's end the projection is hardly above what's spent, and these tests failed then."""
+    class Clock(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 6, 15, 12, tzinfo=dt.timezone.utc).astimezone(tz)
+
+    monkeypatch.setattr(mm, "dt", SimpleNamespace(datetime=Clock, timezone=dt.timezone, timedelta=dt.timedelta))
+
+
 def user(text):
     return [{"role": "system", "content": "sys"}, {"role": "user", "content": text}]
 
@@ -64,13 +75,10 @@ def test_light_under_its_share_takes_background_standard_work(fresh):
     assert mm.choose("scout.judge", user("x"), background=True).tier == "light"
 
 
-def test_budget_modes(fresh, monkeypatch):
+def test_budget_modes(fresh, monkeypatch, mid_month):
     budget = mm.budget_usd()
     assert round(budget, 2) == round(50000 / 88, 2)
     month = mm.month_key()
-    now = dt.datetime.now(dt.timezone.utc)
-    if mm.month_summary(now)["elapsed_days"] < 1:
-        pytest.skip("projection needs a day of the month")
     fresh.add(mm._k(month, "usd", "standard"), budget * 0.9)  # projected far over: economy
     s = mm.month_summary()
     assert s["mode"] in ("economy", "over budget")
@@ -95,7 +103,7 @@ def test_cost_uses_cache_prices():
     assert round(mm.cost_usd("claude-haiku-5-5", big), 4) == round(150_000 * 0.50 / 1e6, 4)
 
 
-def test_alerts_go_once_per_level(fresh, monkeypatch):
+def test_alerts_go_once_per_level(fresh, monkeypatch, mid_month):
     sent = []
     from app.reminders import delivery, service
 

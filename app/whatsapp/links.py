@@ -22,6 +22,7 @@ import hmac
 import json
 import re
 import secrets
+import threading
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
@@ -111,13 +112,14 @@ def confirm(session: Session, phone: str, code: str) -> WhatsAppLink | None:
     key = f"attempts:whatsapp-link:{phone}"
     now = _now()
     rows = session.query(WhatsAppLink).filter(WhatsAppLink.pending_phone == phone).all()
-    if tries.get(key) >= CODE_TRIES:
+    tried = tries.add(key)  # counted before the check, so codes sent together can't all be tried
+    if tried > CODE_TRIES:
         rows = []  # used up: the codes below are cleared, and nothing can match
     linked = _match(session, rows, phone, code, now)
     if linked is not None:
         tries.clear(key)
         return linked
-    if tries.add(key) >= CODE_TRIES:
+    if tried >= CODE_TRIES:
         for row in session.query(WhatsAppLink).filter(WhatsAppLink.pending_phone == phone).all():
             row.pending_phone = row.code_hash = row.code_expires_at = None
         session.commit()
@@ -258,14 +260,20 @@ def _files(session: Session, row: WhatsAppLink) -> list[dict]:
     return json.loads(notes.decrypt(session, row.files, f"whatsapp-files:{row.user_id}"))
 
 
+_files_lock = threading.Lock()
+
+
 def add_file(session: Session, row: WhatsAppLink, name: str, text: str) -> None:
     """Keep a document's text with this conversation for FILE_DAYS (newest last; the oldest go past FILE_CHARS)."""
-    files = [*_files(session, row), {"name": name[:120], "text": text}]
-    while len(files) > 1 and sum(len(f["text"]) for f in files) > FILE_CHARS:
-        files.pop(0)
-    row.files = notes.encrypt(session, json.dumps(files), f"whatsapp-files:{row.user_id}")
-    row.files_expire_at = _now() + dt.timedelta(days=FILE_DAYS)
-    session.commit()
+    notes._key(session)  # made before the lock if it doesn't exist yet: saving it would let the lock go
+    with _files_lock:  # two documents sent together: each adds to the other's list, not to the one before
+        session.refresh(row, with_for_update=True)
+        files = [*_files(session, row), {"name": name[:120], "text": text}]
+        while len(files) > 1 and sum(len(f["text"]) for f in files) > FILE_CHARS:
+            files.pop(0)
+        row.files = notes.encrypt(session, json.dumps(files), f"whatsapp-files:{row.user_id}")
+        row.files_expire_at = _now() + dt.timedelta(days=FILE_DAYS)
+        session.commit()
 
 
 def files_context(session: Session, row: WhatsAppLink) -> str | None:

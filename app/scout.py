@@ -48,6 +48,7 @@ from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.db.session import Scout, ScoutFinding, ScoutMute, ScoutRun, User
+from app.observability import where
 
 logger = logging.getLogger(__name__)
 
@@ -1068,8 +1069,8 @@ def run_now(session_factory, scout_id: str, tools: Tools, trigger: str = "schedu
                 run.notes = (run.notes + f"; the file couldn't be saved ({type(e).__name__})").strip("; ")
             announce(session, scout, run)
             return run
-        except Exception:
-            logger.exception("scout round failed")
+        except Exception as e:
+            logger.error("scout round failed: %s", where(e))
             session.rollback()
             failed = session.query(ScoutRun).filter(ScoutRun.scout_id == scout_id, ScoutRun.status == "running").all()
             for r in failed:

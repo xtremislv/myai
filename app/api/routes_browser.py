@@ -115,7 +115,7 @@ def close(scope: str, body: CloseIn, subject: Subject = Depends(current_subject)
 def secret(scope: str, body: SecretIn, subject: Subject = Depends(current_subject), creds=Depends(_bearer)) -> StateOut:
     """The person answers the agent's secure prompt (a password, CVV or OTP): typed into that one
     field if the page is still on the same site. Not logged, stored, or shown to the agent."""
-    from app.wallet import site_of
+    from app.wallet import insecure, site_of
 
     key, key_for_logins = _scope_key(scope, subject, creds)
     b = browser()
@@ -123,7 +123,9 @@ def secret(scope: str, body: SecretIn, subject: Subject = Depends(current_subjec
         raise HTTPException(status.HTTP_409_CONFLICT, "the browser closed; ask the assistant to open the page again")
 
     def same_site(url: str) -> str | None:
-        return None if site_of(url) == body.site else f"the page moved to {site_of(url)}, so nothing was typed"
+        if site_of(url) != body.site:
+            return f"the page moved to {site_of(url)}, so nothing was typed"
+        return insecure(url)
 
     try:
         done = b.call(b.fill_value, key, body.ref, body.value, same_site, True)

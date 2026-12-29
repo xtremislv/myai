@@ -11,7 +11,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.acl.models import Subject
-from app.db.session import Approval, Base, DepartmentTask
+from app.db.session import Approval, Base, DepartmentTask, User
 from app.departments.packs import critical_tools
 from app.departments.registry import seed_departments
 from app.llm import client as llm
@@ -36,6 +36,9 @@ def session():
     Base.metadata.create_all(engine)
     with sessionmaker(bind=engine, future=True)() as s:
         seed_departments(s)
+        for uid, roles in (("alice", ["account"]), ("clerk", ["account"]), ("u1", ["logistics"])):  # approved work runs only for someone still in the department
+            s.add(User(id=uid, username=uid, password_hash="x", roles=roles))
+        s.commit()
         yield s
 
 

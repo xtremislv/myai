@@ -64,11 +64,52 @@ def may_decide(roles, approval: Approval) -> bool:
     return "account" in roles if for_accounts(approval) else "admin" in roles
 
 
-def deciders(session: Session, approval: Approval) -> list:
+def _active(session: Session, role: str) -> list:
     from app.db.session import User
 
-    role = "account" if for_accounts(approval) else "admin"
     return [u for u in session.query(User).all() if role in (u.roles or []) and not u.disabled]
+
+
+def needs_someone_else(session: Session, approval: Approval, user_id: str) -> bool:
+    """Whether this person may not approve this company payment because they raised it themselves: a second
+    Accounts member does (audit 2026-12-29). While Accounts has only one active member there is nobody else, so
+    they may. Turning their own payment down is always allowed."""
+    return (for_accounts(approval) and approval.subject_id == user_id
+            and any(u.id != user_id for u in _active(session, "account")))
+
+
+def deciders(session: Session, approval: Approval) -> list:
+    people = _active(session, "account" if for_accounts(approval) else "admin")
+    return [u for u in people if not needs_someone_else(session, approval, u.id)]
+
+
+# ---- the requester, checked again when the decision comes ----
+def requester_roles(session: Session, approval: Approval) -> tuple[str, ...] | None:
+    """The requester's roles now, or None if the action may no longer run for them: the account was removed or
+    disabled, or left the department, between asking and the decision."""
+    from app.db.session import User
+
+    user = session.get(User, approval.subject_id)
+    if user is None or user.disabled or approval.department not in (user.roles or []):
+        return None
+    return tuple(user.roles or ())
+
+
+# A decided run that hasn't reported back is still working on its conversation. A crash can leave that state
+# behind (recover_interrupted clears it at the next start), so it only counts for a while.
+RUNNING_FOR = dt.timedelta(hours=2)
+
+
+def running_for_thread(session: Session, checkpoint_thread: str) -> Approval | None:
+    """The decided action still being carried out on this conversation, if any: new work on the same checkpoint
+    would be overwritten when it ends."""
+    since = dt.datetime.now(dt.timezone.utc) - RUNNING_FOR
+    return (
+        session.query(Approval)
+        .filter(Approval.checkpoint_thread == checkpoint_thread, Approval.state.in_(("approved", "denied")),
+                Approval.result.is_(None), Approval.decided_at >= since)
+        .first()
+    )
 
 
 def pending_for_thread(session: Session, checkpoint_thread: str) -> Approval | None:

@@ -17,7 +17,7 @@ import uuid
 from dataclasses import dataclass, field
 
 MAX_STEPS = 40
-FORGET_AFTER = 3600  # a run that never reported its end (a crash) is forgotten after an hour
+FORGET_AFTER = 3600  # a run that hangs is forgotten an hour after its last sign of life (its start or a step)
 KEEP_OUTCOMES = 6 * 3600
 
 
@@ -31,6 +31,7 @@ class Running:
     started: float = field(default_factory=time.time)
     steps: list[str] = field(default_factory=list)
     done: bool = False
+    seen: float = field(default_factory=time.time)
 
 
 class Busy(RuntimeError):
@@ -43,7 +44,7 @@ _lock = threading.Lock()
 
 
 def _alive(run: Running, now: float) -> bool:
-    return not run.done and now - run.started <= FORGET_AFTER
+    return not run.done and now - run.seen <= FORGET_AFTER
 
 
 def start(owner: str, thread: str, message: str, kind: str = "message") -> Running:
@@ -64,6 +65,7 @@ def step(run: Running, text: str) -> None:
     with _lock:
         if not run.done:
             run.steps = (run.steps + [text])[-MAX_STEPS:]
+            run.seen = time.time()
 
 
 def finish(run: Running, ok: bool = True) -> None:

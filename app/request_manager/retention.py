@@ -10,6 +10,7 @@ import logging
 from sqlalchemy.orm import Session
 
 from app.db.session import ChatHistory
+from app.observability import where
 
 RETENTION_DAYS = 3
 
@@ -44,8 +45,8 @@ def purge_expired(
         try:
             for artifact in row.artifacts:
                 delete_object(artifact["ref"])
-        except Exception:  # noqa: BLE001
-            logger.exception("could not delete attachments of chat row %s", row.id)
+        except Exception as e:  # noqa: BLE001
+            logger.error("could not delete attachments of chat row %s: %s", row.id, where(e))
             continue
         row.artifacts = []
         row.artifacts_purged = True

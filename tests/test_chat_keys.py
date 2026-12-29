@@ -456,6 +456,7 @@ def test_redis_down_still_limits(monkeypatch):
     monkeypatch.setattr(attempts, "counts", lambda: store)
     guard = attempts.Guard("login", "bob", None)
     for _ in range(attempts.PER_ACCOUNT_AND_ADDRESS):
+        guard.check()
         guard.failed()
     with pytest.raises(Exception) as refused:
         guard.check()

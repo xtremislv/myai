@@ -546,9 +546,12 @@ def make_specialist(name: str):
         failures = [] if rescued or not on else stuck_signals(
             {"messages": [{"role": "user", "content": ""}, *own], "tool_rounds": state.get("agent_rounds", 0)})
         left = RESCUE_STEPS if failures else state.get("rescue_left", 0) if rescued else 0
+        # The extra rounds and search tools stay with the stuck specialist until its report, also after the stepped-up
+        # calls are used (RESCUE_STEPS is fewer than RESCUE_ROUNDS).
+        here = bool(failures) or (rescued and state.get("rescued_here", 0) > 0)
         token = escalated.set(True) if left > 0 else None
         try:
-            out = body(state, left > 0, failures)  # extra rounds and search tools: the stuck specialist only
+            out = body(state, here, failures)
         finally:
             if token is not None:
                 escalated.reset(token)
@@ -556,6 +559,7 @@ def make_specialist(name: str):
             out["rescues"] = 1
         # Stepped up for a few calls of this specialist only: its report ends it, so the next one starts as usual.
         out["rescue_left"] = max(0, left - 1) if out.get("next") == "tools" else 0
+        out["rescued_here"] = int(here and out.get("next") == "tools")
         return out
 
     def body(state: dict[str, Any], rescued: bool, failures: list[str]) -> dict[str, Any]:

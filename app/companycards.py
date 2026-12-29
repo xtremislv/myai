@@ -25,12 +25,8 @@ KINDS = ("card",)  # UPI at work is paid from the payment page's QR code, by the
 
 
 def key(session: Session) -> bytes:
-    vault = AESGCMVault(session)
-    raw = vault.get(KEY_NAME)
-    if raw is None:
-        raw = base64.b64encode(os.urandom(32)).decode()
-        vault.put(KEY_NAME, raw)
-    return base64.b64decode(raw)
+    return base64.b64decode(
+        AESGCMVault(session).create(KEY_NAME, lambda: base64.b64encode(os.urandom(32)).decode()))
 
 
 def member(roles) -> bool:

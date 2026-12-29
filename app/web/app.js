@@ -1992,6 +1992,30 @@ async function overviewView(refresh) {
   );
 }
 
+// The person who asked for an inbox task doesn't see what the assistant wrote (it works with Accounts' data):
+// a member tells them what they need to know.
+function replyToRequester(taskId) {
+  const text = h("textarea", { rows: 3, maxlength: 2000, "aria-label": "Message to the person who asked",
+    placeholder: "For example: ordered, it arrives on Friday" });
+  const error = errorBox();
+  const send = h("button", { type: "button", onclick: async () => {
+    if (!text.value.trim()) return;
+    error.clear();
+    send.disabled = true;
+    try {
+      await api(`/v1/inbox/${encodeURIComponent(taskId)}/reply`, { method: "POST", body: { text: text.value.trim() } });
+      box.replaceChildren(h("div", { class: "notice good" }, "Sent."));
+    } catch (err) {
+      send.disabled = false;
+      error.fail(err);
+    }
+  } }, "Send");
+  const box = h("div", { class: "card" }, h("strong", null, "Tell the person who asked"),
+    h("p", { class: "small muted" }, "They don't see the result above. Leave out amounts and account details."),
+    error, text, h("div", { class: "row" }, send));
+  return box;
+}
+
 // ---- approvals ----
 function resultNotice(result) {
   const text = result.outcome === "pending_approval"
@@ -2003,13 +2027,14 @@ function resultNotice(result) {
 async function approvalsView(refresh) {
   const rows = await api("/v1/approvals");
   const error = errorBox();
-  const decide = (id, verb) => async (event) => {
+  const decide = (id, verb, taskId) => async (event) => {
     error.clear();
     const buttons = event.currentTarget.parentElement.querySelectorAll("button");
     buttons.forEach((b) => { b.disabled = true; });  // one decision, not two
     try {
       const result = await api(`/v1/approvals/${id}/${verb}`, { method: "POST" });
       const content = await approvalsView(refresh);
+      if (taskId && has("account") && result.outcome !== "pending_approval") content.prepend(replyToRequester(taskId));
       content.prepend(resultNotice(result));
       document.querySelector(".page").replaceChildren(content);
       refreshCounts();
@@ -2029,8 +2054,8 @@ async function approvalsView(refresh) {
         a.subject_name,
         h("div", { class: "pre" }, a.message),
         h("div", { class: "row" },
-          h("button", { class: "primary", onclick: decide(a.id, "approve") }, "Approve"),
-          h("button", { class: "danger", onclick: decide(a.id, "deny") }, "Deny"),
+          h("button", { class: "primary", onclick: decide(a.id, "approve", a.task_id) }, "Approve"),
+          h("button", { class: "danger", onclick: decide(a.id, "deny", a.task_id) }, "Deny"),
         ),
       ]),
       "Nothing is waiting for approval.",
@@ -2048,6 +2073,7 @@ async function inboxView(refresh) {
     try {
       const result = await api(`/v1/inbox/${id}/process`, { method: "POST" });
       const content = await inboxView(refresh);
+      if (result.outcome === "ok") content.prepend(replyToRequester(id));
       content.prepend(resultNotice(result));
       document.querySelector(".page").replaceChildren(content);
       refreshCounts();

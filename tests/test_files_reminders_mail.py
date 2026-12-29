@@ -640,8 +640,8 @@ def test_declining_or_moving_on_does_not_run_the_action(client, db, replies):
     call = json.dumps({"tool": "delete_file", "args": {"path": "keep.txt"}})
     replies[:] = [call]
     client.post("/v1/chat", headers=ALICE, json={"message": "delete keep.txt", "thread_id": "t2"})
-    replies[:] = ["Okay, kept it.", "Hello!"]
-    # A new message instead of confirming counts as "no".
+    replies[:] = ["Hello!"]
+    # A new message instead of confirming counts as "no", without another model turn about the old one.
     assert client.post("/v1/chat", headers=ALICE, json={"message": "hi", "thread_id": "t2"}).json()["reply"] == "Hello!"
     with db() as s:
         assert [f.path for f in userfiles.list_files(s, KEY, "alice")] == ["keep.txt"]

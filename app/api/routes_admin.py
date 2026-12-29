@@ -1,7 +1,9 @@
 """Admin API: manage ACL policies and vault secrets (all admin-gated)."""
 from __future__ import annotations
 
+import re
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
@@ -17,8 +19,8 @@ router = APIRouter(prefix="/v1/admin", tags=["admin"], dependencies=[Depends(req
 # ---- ACL policies ----
 class PolicyIn(BaseModel):
     subject: str          # role, user id, or "*"
-    effect: str           # "allow" | "deny"
-    action: str           # read|write|delete|list|admin|*
+    effect: Literal["allow", "deny"]
+    action: Literal["read", "write", "delete", "list", "admin", "*"]
     resource: str         # e.g. "object:reports/*"
 
 
@@ -34,13 +36,15 @@ def list_policies(session: Session = Depends(get_session)) -> list[dict]:
 # never from a hand-written policy, so the admin can't grant themselves (or anyone) a way in.
 GUARDED_TYPES = ("mail", "accounts", "balance_sheet", "shared", "template", "research", "reports", "order",
                  "bill", "booking", "payment", "shipments", "files", "chat_history", "personal_info",
-                 "wallet", "reminder", "secret", "*")
+                 "wallet", "reminder", "secret", "report", "system", "*")
 
 
 @router.post("/policies", status_code=status.HTTP_201_CREATED)
 def add_policy(body: PolicyIn, session: Session = Depends(get_session)) -> dict:
     kind = body.resource.split(":", 1)[0].strip().lower()
-    if body.effect == "allow" and (kind in GUARDED_TYPES or kind.endswith("*")):
+    # The type must be spelled out: a wildcard in it ("mai*", "*l") could reach a guarded one.
+    if body.effect == "allow" and (kind in GUARDED_TYPES or not re.fullmatch(r"[a-z_]+", kind)
+                                   or ":" not in body.resource):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             "department and personal data is reached through department membership (Users page), not policies",
@@ -53,7 +57,12 @@ def add_policy(body: PolicyIn, session: Session = Depends(get_session)) -> dict:
 
 @router.delete("/policies/{policy_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_policy(policy_id: str, session: Session = Depends(get_session)) -> None:
+    from app.departments.registry import is_built_in
+
     p = session.get(ACLPolicy, policy_id)
+    if p is not None and is_built_in(p):
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            "that is one of the platform's own rules (app/departments/packs.py): it can't be removed here")
     if p:
         session.delete(p)
         session.commit()

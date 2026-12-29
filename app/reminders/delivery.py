@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.db.session import User
 from app.mail.connector import MailConfig, secret_name, send
+from app.observability import where
 from app.vault.aesgcm_vault import AESGCMVault
 
 NOTIFY_SECRET = "mail/notify"
@@ -125,8 +126,8 @@ def welcome_new_addresses(session: Session) -> int:
             continue
         try:
             send(cfg, address, WELCOME_SUBJECT, welcome_text(user) + "\n-- \nSent by your AI Platform server.")
-        except (OSError, ValueError):  # a bad address mustn't hold up everyone else's
-            logger.warning("welcome email to user %s failed; trying again later", user.id, exc_info=True)
+        except (OSError, ValueError) as e:  # a bad address mustn't hold up everyone else's
+            logger.warning("welcome email to user %s failed; trying again later: %s", user.id, where(e))
             continue
         user.prefs = {**(user.prefs or {}), "welcomed": [*welcomed, address.lower()]}
         session.commit()

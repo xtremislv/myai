@@ -11,7 +11,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.acl.models import Subject
-from app.db.session import Approval, Base, Department, DepartmentTask, Report
+from app.db.session import Approval, Base, Department, DepartmentTask, Report, User
 from app.departments.registry import seed_departments
 from app.orchestrator.execution import PendingAction
 from app.request_manager import approvals as approvals_store
@@ -31,6 +31,9 @@ def session(monkeypatch):
     Session = sessionmaker(bind=engine, future=True)
     with Session() as s:
         seed_departments(s)
+        for uid, roles in (("alice", ["account"]),):  # approved work runs only for someone still in the department
+            s.add(User(id=uid, username=uid, password_hash="x", roles=roles))
+        s.commit()
         yield s
 
 

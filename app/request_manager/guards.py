@@ -192,9 +192,11 @@ def triage_verdict(
 
 
 def triage(
-    message: str, departments: dict[str, str], recent: list[dict], others: dict[str, str] | None = None
+    message: str, departments: dict[str, str], recent: list[dict], others: dict[str, str] | None = None,
+    *, said: list[dict] | None = None,
 ) -> Triage:
-    """Decide what happens to a chat message. Anything uncertain stays private: wrongly
+    """`recent`: the last exchange, for the model; `said`: the person's own last messages, for says_work.
+    Decide what happens to a chat message. Anything uncertain stays private: wrongly
     treating a personal message as work would store it outside the user's encryption."""
     verdict = triage_verdict(message, departments, recent, others)
     if verdict is None:
@@ -210,7 +212,7 @@ def triage(
     action = verdict.get("action") if verdict.get("action") in ("order", "service", "bill") else None
     if action and verdict["route"] == "private":
         action = None  # a personal purchase stays in the person's own (encrypted) chat
-    if action and not says_work(message, recent):
+    if action and not says_work(message, recent if said is None else said):
         # Owner, 2026-11-18: a WhatsApp movie booking went to the accounts inbox though nobody said it was for work.
         # A purchase goes to Accounts only when the person said so; otherwise it stays private, where the assistant
         # asks "personal or work?" before buying anything (its instructions), and a "for work" answer comes back here.

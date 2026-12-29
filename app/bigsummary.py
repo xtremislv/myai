@@ -175,6 +175,37 @@ def _rows_prompt(instructions: str, columns: list[str]) -> str:
 _BARE_KEY = re.compile(r'(?m)^(\s*)"([^"\n]+)"\s*(,?)\s*$')
 
 
+def _whole(reply: str) -> bool:
+    """Whether a reply holds all its rows: a JSON list, or one that only needed repairs. Not a reply cut off at the
+    length limit, or words instead of rows ("[]" is a whole answer: nothing in this part)."""
+    match = re.search(r"\[.*\]", reply, re.DOTALL)
+    if match:
+        try:
+            return isinstance(json.loads(match.group()), list)
+        except json.JSONDecodeError:
+            pass
+    return reply.rstrip("` \n").endswith("]") and bool(_parse_rows(reply))
+
+
+def _read_rows(ask: Callable[[str], str], part: str, table: bool, depth: int = 2) -> tuple[list[dict], bool]:
+    """(the part's rows, whether that is all of them). A reply that isn't whole is asked for again in two halves: a
+    part with too many records for one reply was cut off, and its rows were lost without a word."""
+    reply = ask(part)
+    if _whole(reply):
+        return _parse_rows(reply), True
+    halves = split(part, len(part) // 2 + 200, table=table) if depth and len(part) > 800 else []
+    if len(halves) < 2:
+        again = ask(part)
+        return _parse_rows(again) or _parse_rows(reply), _whole(again)
+    got = []
+    for half in halves:
+        try:
+            got.append(_read_rows(ask, half, table, depth - 1))
+        except RuntimeError:  # no answer for this half: keep the other's rows, and say the part is incomplete
+            got.append(([], False))
+    return [r for rows, _ in got for r in rows], all(ok for _, ok in got)
+
+
 def _parse_rows(reply: str) -> list[dict]:
     """The rows in a model's JSON reply. A reply that isn't valid JSON as a whole (the model left a
     key without a value, or was cut off) still gives every object that can be read or repaired,
@@ -230,7 +261,8 @@ def run(
         for i, part in enumerate(parts, 1):
             ws.write(f"parts/{i:04d}.txt", part)
         if kind == "rows":
-            _extract_rows(ws, result, name, instructions, list(columns or [])[:MAX_COLUMNS], say, chat)
+            _extract_rows(ws, result, name, instructions, list(columns or [])[:MAX_COLUMNS], say, chat,
+                          table)
             return result
         _summarize(ws, result, name, instructions, say, chat)
         return result
@@ -246,7 +278,7 @@ def _map(ws: Workspace, count: int, job: Callable[[int], str], say, label: str) 
         try:
             return i, job(i)
         except Exception as e:  # noqa: BLE001
-            logger.warning("summary part %s failed: %s", i, e)
+            logger.warning("summary part %s failed: %s", i, type(e).__name__)
             return i, None
 
     import contextvars
@@ -312,13 +344,22 @@ def _summarize(ws: Workspace, result: Result, name: str, instructions: str, say,
     ws.write("summary.md", result.text)
 
 
-def _extract_rows(ws: Workspace, result: Result, name: str, instructions: str, columns: list[str], say, chat) -> None:
+def _extract_rows(ws: Workspace, result: Result, name: str, instructions: str, columns: list[str], say, chat,
+                  table: bool = False) -> None:
     count = result.parts
+    partly: set[int] = set()  # parts whose rows couldn't all be read
+
+    def rows_of(system: str, n: int) -> list[dict]:
+        rows, whole = _read_rows(
+            lambda part: _ask(system, f"Part {n} of {count} of {name}:\n<<<\n{part}\n>>>", FINAL_TOKENS, chat),
+            ws.read(f"parts/{n:04d}.txt"), table)
+        if not whole:
+            partly.add(n)
+        return rows
+
     if not columns:  # the first part sets the columns, so every part fills the same table
         say("Reading part 1" + (f" of {count}" if count > 1 else ""))
-        first = _parse_rows(_ask(_rows_prompt(instructions, []),
-                                 f"Part 1 of {count} of {name}:\n<<<\n{ws.read('parts/0001.txt')}\n>>>",
-                                 FINAL_TOKENS, chat))
+        first = rows_of(_rows_prompt(instructions, []), 1)
         for r in first:
             for key in r:
                 if key not in columns and len(columns) < MAX_COLUMNS:
@@ -336,22 +377,16 @@ def _extract_rows(ws: Workspace, result: Result, name: str, instructions: str, c
     system = _rows_prompt(instructions, columns)
     remaining = count - start + 1
     if remaining > 0:
-        result.failed = [i + start - 1 for i in _map(
-            ws, remaining,
-            lambda j: _ask(system, f"Part {j + start - 1} of {count} of {name}:\n<<<\n"
-                                   f"{ws.read(f'parts/{j + start - 1:04d}.txt')}\n>>>", FINAL_TOKENS, chat),
-            say, "Reading part")]
+        partly.update(i + start - 1 for i in _map(
+            ws, remaining, lambda j: json.dumps(rows_of(system, j + start - 1), ensure_ascii=False),
+            say, "Reading part"))
         with (ws.path / "rows.jsonl").open("a", encoding="utf-8") as out:
             for j in range(1, remaining + 1):
                 for r in _clean_rows(_parse_rows(ws.read(f"notes/{j:04d}.md")), columns):
                     out.write(json.dumps(r, ensure_ascii=False) + "\n")
-    seen, rows = set(), []
-    for line in (ws.path / "rows.jsonl").read_text(encoding="utf-8").splitlines():
-        row = json.loads(line)
-        key = json.dumps(row, sort_keys=True)
-        if key not in seen:  # parts overlap only by the header, but the model may repeat a row
-            seen.add(key)
-            rows.append(row)
+    result.failed = sorted(partly)
+    # Every record, also ones that look the same: two sales of the same amount on one day are two rows.
+    rows = [json.loads(line) for line in (ws.path / "rows.jsonl").read_text(encoding="utf-8").split("\n") if line]
     result.rows = rows[:MAX_ROWS]
     result.truncated = result.truncated or len(rows) > MAX_ROWS
 

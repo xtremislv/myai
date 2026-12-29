@@ -331,6 +331,9 @@ def create_user(
 ) -> dict:
     if session.query(User).filter(User.username == body.username).first():
         raise HTTPException(status.HTTP_409_CONFLICT, "username exists")
+    unknown = set(body.roles) - ASSIGNABLE  # there is one admin, made on the server (scripts/init_db.py)
+    if unknown:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"unknown departments: {sorted(unknown)}")
     user = User(
         id=uuid.uuid4().hex,
         username=body.username,

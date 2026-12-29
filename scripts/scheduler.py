@@ -17,7 +17,7 @@ import time
 
 from app import scout
 from app.db.session import SessionLocal
-from app.observability import quiet_http_clients
+from app.observability import quiet_http_clients, where
 from app.reminders import delivery, digest, service
 from app.storage import deptfiles, userfiles
 from app.whatsapp import links as whatsapp_links
@@ -35,8 +35,8 @@ def _job(name: str, fn) -> None:
             n = fn(session)
         if n:
             logger.info("%s: %s", name, n)
-    except Exception:  # noqa: BLE001 - keep the loop alive; the next tick retries
-        logger.exception("%s failed", name)
+    except Exception as e:  # noqa: BLE001 - keep the loop alive; the next tick retries
+        logger.error("%s failed: %s", name, where(e))
 
 
 def reminders(session) -> int:

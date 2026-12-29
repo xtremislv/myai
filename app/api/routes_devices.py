@@ -262,6 +262,7 @@ def app_crash(body: CrashIn) -> None:
         if len(_crash_times) == _crash_times.maxlen and now - _crash_times[0] < 60:
             raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many crash reports; try later.")
         _crash_times.append(now)
-    trace = "".join(ch if ch.isprintable() or ch in "\n\t" else "?" for ch in body.trace)
-    logger.warning("ANDROID CRASH app=%s (%s) android=%s device=%r\n%s",
+    # Anyone can send this, so it is written as one quoted line: it can't pass for log lines of our own.
+    trace = body.trace.encode("unicode_escape").decode("ascii")
+    logger.warning("ANDROID CRASH app=%r (%s) android=%s device=%r trace=%s",
                    body.version_name, body.version_code, body.android, body.device, trace)

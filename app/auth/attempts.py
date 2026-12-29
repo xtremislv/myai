@@ -45,6 +45,13 @@ class InMemoryCounts:
         self._counts[key] = (n + 1, start)
         return n + 1
 
+    def undo(self, key: str) -> None:
+        n, start = self._counts.get(key, (0, 0.0))
+        if n > 1:
+            self._counts[key] = (n - 1, start)
+        else:
+            self._counts.pop(key, None)
+
     def clear(self, key: str) -> None:
         self._counts.pop(key, None)
 
@@ -61,6 +68,10 @@ class RedisCounts:
         if n == 1:
             self._r.expire(key, WINDOW_SECONDS)
         return n
+
+    def undo(self, key: str) -> None:
+        if int(self._r.decr(key)) <= 0:  # also a count that expired meanwhile
+            self._r.delete(key)
 
     def clear(self, key: str) -> None:
         self._r.delete(key)
@@ -85,6 +96,9 @@ class FailoverCounts:
 
     def add(self, key: str) -> int:
         return self._call("add", key)
+
+    def undo(self, key: str) -> None:
+        self._call("undo", key)
 
     def clear(self, key: str) -> None:
         self._call("clear", key)
@@ -114,8 +128,9 @@ def _keys(kind: str, account: str, where: str) -> list[tuple[str, int]]:
 
 
 class Guard:
-    """One check of a password or code: `guard.check()` before, then `guard.failed()` or
-    `guard.succeeded()`. kind: "login" (also phones and recovery) or "reauth" (a signed-in
+    """One check of a password or code: `guard.check()` before, then `guard.failed()`, `guard.succeeded()` or
+    `guard.undecided()`. check() counts the try as a failure at once, so many sent together can't all get in before
+    the first is counted (audit 2026-12-29); it is taken back unless the try really failed. kind: "login" (also phones and recovery) or "reauth" (a signed-in
     person typing their password again: counted by user id)."""
 
     def __init__(self, kind: str, account: str, request: Request | None) -> None:
@@ -123,15 +138,22 @@ class Guard:
         self.store = counts()
 
     def check(self) -> None:
-        if any(self.store.get(key) >= limit for key, limit in self.keys):
+        counted = [(key, self.store.add(key) > limit) for key, limit in self.keys]
+        if any(over for _, over in counted):
+            for key, _ in counted:  # a refused try isn't a wrong password
+                self.store.undo(key)
             raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, REFUSAL,
                                 headers={"Retry-After": str(WINDOW_SECONDS)})
 
     def failed(self) -> None:
+        pass  # counted by check()
+
+    def undecided(self) -> None:
         for key, _ in self.keys:
-            self.store.add(key)
+            self.store.undo(key)
 
     def succeeded(self) -> None:
+        self.undecided()
         self.store.clear(self.keys[0][0])
 
 
@@ -147,5 +169,10 @@ def guarded(kind: str, account: str, request: Request | None, wrong: tuple[int, 
     except HTTPException as e:
         if e.status_code in wrong:
             guard.failed()
+        else:
+            guard.undecided()
+        raise
+    except BaseException:
+        guard.undecided()
         raise
     guard.succeeded()

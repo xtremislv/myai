@@ -23,7 +23,13 @@ RECENT_SECONDS = 1800
 # The whole message is the code: "123456", "123 456", "12-34-56", "AB12CD".
 _WHOLE = re.compile(r"^[\s*_`\"'.]*([A-Za-z0-9](?:[ -]?[A-Za-z0-9]){3,9})[\s*_`\"'.]*$")
 # Or it says it's the code: "otp is 123456", "the code: 4821", "verification code 123-456".
-_SAID = re.compile(r"\b(?:otp|code|pin|passcode)\b\D{0,20}?(\d(?:[ -]?\d){3,9})(?!\d)", re.I)
+# Not a postal "pin code", which has the same six digits, nor a coupon or product code.
+_WORD = (r"(?:otp|passcode|pin(?![ -]?code)|"
+         r"(?<!pin )(?<!pin-)(?<!zip )(?<!area )(?<!postal )(?<!coupon )(?<!promo )(?<!product )(?<!dress )code)")
+_SAID = re.compile(rf"\b{_WORD}\b\D{{0,20}}?(\d(?:[ -]?\d){{3,9}})(?!\d)", re.I)
+# Or the other way round: "482913 is my otp", "482913 is the verification code".
+_SAID_AFTER = re.compile(
+    rf"(?<!\d)(\d(?:[ -]?\d){{3,9}})\s*(?:-|:|=|,)?\s*(?:(?:is|was|as|my|the|your|this|it's|[a-z]{{3,12}})\s+){{0,4}}{_WORD}\b", re.I)
 
 _set, _pop, _exists = shortstore.put, shortstore.pop, shortstore.exists
 
@@ -31,13 +37,18 @@ _set, _pop, _exists = shortstore.put, shortstore.pop, shortstore.exists
 def code_in(text: str) -> str | None:
     """The one-time code in a message, spaces and dashes taken out, or None if it isn't one."""
     text = text or ""
-    match = _WHOLE.match(text) or _SAID.search(text)
+    match = _WHOLE.match(text) or _SAID.search(text) or _SAID_AFTER.search(text)
     if not match:
         return None
     code = re.sub(r"[ -]", "", match.group(1))
     digits = sum(c.isdigit() for c in code)
     # Four digits or more, or a capitals-and-digits code ("AB12CD"); not "iphone 15" or "PS5".
     return code if digits >= 4 or (digits and code.isupper() and len(code) >= 6) else None
+
+
+def spoken(text: str) -> str:
+    """A voice note's words with digits read one by one put together: "4, 8, 2, 1" -> "4 8 2 1"."""
+    return re.sub(r"(?<=\d)[,.\s]+(?=\d)", " ", (text or "").strip())
 
 
 def _key(kind: str, user_id: str) -> str:
@@ -48,7 +59,8 @@ def ask(user_id: str, ref: int, what: str, site: str, scope: str) -> None:
     """Wait for this person's code for field [ref] (replaces an earlier prompt)."""
     _set(_key("ask", user_id), json.dumps({"ref": int(ref), "what": what[:120], "site": site, "scope": scope}),
          PROMPT_SECONDS)
-    _set(_key("recent", user_id), "1", RECENT_SECONDS)
+    length = re.search(r"\b(\d{1,2})[ -]?digit", what)
+    _set(_key("recent", user_id), length.group(1) if length else "?", RECENT_SECONDS)
 
 
 def take(user_id: str) -> dict | None:
@@ -68,5 +80,18 @@ def waiting(user_id: str) -> bool:
     return _exists(_key("ask", user_id))
 
 
-def asked_lately(user_id: str) -> bool:
-    return _exists(_key("recent", user_id))
+def used(user_id: str) -> None:
+    """The code went in: numbers sent from now on are ordinary messages again."""
+    _pop(_key("recent", user_id))
+
+
+def late(user_id: str, text: str) -> bool:
+    """Whether a code in `text` is probably a late answer to a prompt that is gone: it says it's a code, or is as
+    long as the one asked for (if that isn't known, 6 or 8 characters: "5000" is a price)."""
+    asked = shortstore.get(_key("recent", user_id))
+    code = code_in(text)
+    if not asked or code is None:
+        return False
+    if _SAID.search(text) or _SAID_AFTER.search(text):
+        return True
+    return len(code) == int(asked) if asked.isdigit() else len(code) in (6, 8)

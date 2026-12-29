@@ -115,3 +115,19 @@ field is subscribed), link the admin's number first (approval buttons go to link
   scores on gadget-rating.netlify.app, in every chat incl. WhatsApp (tool `gadget_ratings`, branch `gadget-ratings`).
   Its API is read-only, so adding and rating stay on the website. The key includes each person's own scores and notes.
   Checked against the real service (24 gadgets, 10 unrated). Tests 938 passed, 13 skipped, lint clean.
+
+## 2026-12-29
+- Audit of 15 security findings and 33 bugs (pasted by the owner): all checked against the code; all are real, S6 is
+  partly by design and left for the owner. Branch `audit-fixes`, **not live yet**. What changed for people:
+  - The person who sends Accounts an order sees "handled", not the assistant's answer (it could hold Accounts' data);
+    the member who processed it writes to them from the inbox. The run is told the request comes from outside.
+  - A company payment needs another Accounts member than the one who raised it, once Accounts has two active members.
+  - Approved work runs only if the requester still has an active account in the department, with the roles held now.
+  - After a restart, interrupted approvals, inbox tasks and WhatsApp messages are reported to the people, never re-run.
+  - Files: old versions and the trash no longer fill the 500 MB (they have a limit of their own, 1.5 GB in all).
+  - Sites are told apart with the Public Suffix List (`app/browsing/sites.py`); saved details are typed on https only.
+- Limits that remain: an address may still carry up to 100 characters after private data was read (S4), and S1's run
+  still has Accounts' tools (mail and payments wait for approval).
+- Two tests failed near a month's end (budget projection): they now run on a fixed date.
+- Checked: full suite, Postgres tests on a throwaway Postgres, races (vault key, WhatsApp files, card carry-on, slots)
+  with 8 threads on real Postgres and Redis. Not tried: a real payment page, WhatsApp delivery, the live site.

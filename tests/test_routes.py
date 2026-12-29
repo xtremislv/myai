@@ -13,7 +13,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.auth.security import hash_password, issue_token, verify_password
-from app.db.session import Base, get_session
+from app.db.session import Base, User, get_session
 from app.departments.registry import seed_departments
 from app.llm import client as llm
 from app.main import app
@@ -39,6 +39,9 @@ def client(monkeypatch):
     Session = sessionmaker(bind=engine, expire_on_commit=False)
     with Session() as s:
         seed_departments(s)
+        for uid, roles in (("alice", ["account"]), ("u1", ["logistics"])):  # approved work runs only for someone still in the department
+            s.add(User(id=uid, username=uid, password_hash="x", roles=roles))
+        s.commit()
 
     def _get_session():
         with Session() as s:

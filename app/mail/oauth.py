@@ -77,6 +77,8 @@ LOOPBACK = "http://127.0.0.1:8765/"
 class OAuthError(Exception):
     """Something the person (or the admin) can act on; the text is safe to show them."""
 
+    code = ""  # the provider's error code, e.g. invalid_grant
+
 
 # ---- the company's app registration ----
 def client(provider: OAuthProvider) -> dict | None:
@@ -117,7 +119,9 @@ def _post(url: str, data: dict) -> dict:
         body = {}
     if response.status_code >= 400 and body.get("error") not in ("authorization_pending", "slow_down"):
         said = body.get("error_description") or body.get("error") or f"HTTP {response.status_code}"
-        raise OAuthError(f"the sign-in server said: {str(said).splitlines()[0][:200]}")
+        error = OAuthError(f"the sign-in server said: {str(said).splitlines()[0][:200]}")
+        error.code = str(body.get("error") or "")
+        raise error
     return body
 
 
@@ -292,15 +296,58 @@ def _secret(provider: OAuthProvider, tokens: dict) -> dict:
 def access_token(secret_name: str, data: dict) -> str:
     """A current access token for the mailbox stored under `secret_name` (whose settings are
     `data`), refreshing it, and saving the new tokens, when it is about to expire."""
-    if data.get("access_token") and int(data.get("expires_at", 0)) > time.time() + 120:
+    if _current(data):
         return data["access_token"]
-    if secret_name:  # another call may have refreshed it already
+    if not secret_name:
+        return _refreshed(data)["access_token"]
+    with _refresh_lock(secret_name):
+        stored = _stored(secret_name)  # another call may have refreshed it already
+        data = stored or data
+        if _current(data):
+            return data["access_token"]
+        try:
+            fresh = _refreshed(data)
+        except OAuthError as e:
+            # The scheduler (another process) may have used this refresh token first, and saved the next one.
+            now = _stored(secret_name)
+            if e.code == "invalid_grant" and now and now.get("refresh_token") != data.get("refresh_token"):
+                return now["access_token"] if _current(now) else _save(secret_name, now, _refreshed(now))
+            raise
+        return _save(secret_name, data, fresh)
+
+
+_refresh_locks: dict[str, threading.Lock] = {}
+
+
+def _refresh_lock(secret_name: str) -> threading.Lock:
+    """One refresh at a time per mailbox: Microsoft replaces the refresh token at each use, so two at once could
+    leave the older one saved."""
+    with _lock:
+        return _refresh_locks.setdefault(secret_name, threading.Lock())
+
+
+def _current(data: dict) -> bool:
+    return bool(data.get("access_token")) and int(data.get("expires_at", 0)) > time.time() + 120
+
+
+def _stored(secret_name: str) -> dict | None:
+    with SessionLocal() as session:
+        raw = AESGCMVault(session).get(secret_name)
+    return json.loads(raw) if raw else None
+
+
+def _save(secret_name: str, used: dict, fresh: dict) -> str:
+    """Save the refreshed tokens, unless the mailbox was disconnected or connected again meanwhile."""
+    now = _stored(secret_name)
+    if now is not None and now.get("refresh_token") == used.get("refresh_token"):
         with SessionLocal() as session:
-            raw = AESGCMVault(session).get(secret_name)
-        if raw:
-            data = json.loads(raw)
-            if data.get("access_token") and int(data.get("expires_at", 0)) > time.time() + 120:
-                return data["access_token"]
+            AESGCMVault(session).put(secret_name, json.dumps(fresh))
+    return fresh["access_token"]
+
+
+def _refreshed(data: dict) -> dict:
+    """The mailbox's settings with new tokens. Only invalid_grant means the person must sign in again; a network or
+    server problem passes."""
     provider = OAUTH.get(data.get("provider", ""))
     if provider is None:
         raise OAuthError("this mailbox's sign-in is incomplete; connect it again")
@@ -313,16 +360,17 @@ def access_token(secret_name: str, data: dict) -> str:
     try:
         tokens = _post(_url(provider.token_url, cfg), form)
     except OAuthError as e:
-        raise OAuthError(f"{e}. The mailbox needs to be connected again under My account.") from None
-    data = {
+        if e.code != "invalid_grant":
+            raise
+        again = OAuthError(f"{e}. The mailbox needs to be connected again under My account.")
+        again.code = e.code
+        raise again from None
+    fresh = {
         **data, "access_token": tokens["access_token"],
         "refresh_token": tokens.get("refresh_token") or data["refresh_token"],  # Microsoft rotates it
         "expires_at": int(time.time()) + int(tokens.get("expires_in", 3600)),
     }
-    if secret_name:
-        with SessionLocal() as session:
-            AESGCMVault(session).put(secret_name, json.dumps(data))
-    return data["access_token"]
+    return fresh
 
 
 def xoauth2(username: str, token: str) -> str:

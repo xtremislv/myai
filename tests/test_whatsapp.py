@@ -795,7 +795,7 @@ def _paused(db, sent, code_store, monkeypatch, args=ORDER):
     monkeypatch.setattr(execution, "private_pending", lambda subject, thread, key: pending)
     resumed: list = []
 
-    def resume(subject, thread, key, *, approved, tool, args, mode, reason=""):
+    def resume(subject, thread, key, *, approved, tool, args, mode, reason="", attachments=None):
         resumed.append((approved, tool, args, reason))
         return "Order placed: #405-1234."
 

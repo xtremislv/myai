@@ -48,6 +48,17 @@ def local_concurrency_limits(monkeypatch):
     monkeypatch.setattr(concurrency, "default_concurrency", lambda: limiter)
 
 
+@pytest.fixture(autouse=True)
+def no_shared_redis(monkeypatch):
+    """Prompts, spend and waiting messages stay in the test: on the server, Redis is the live one."""
+    from app import shortstore
+    from app.llm import model_manager
+
+    monkeypatch.setattr(model_manager, "ledger", model_manager.Ledger(redis_client=False))
+    monkeypatch.setattr(shortstore, "_redis", lambda: None)
+    shortstore._memory.clear()
+
+
 _real_subject_from_claims = deps.subject_from_claims
 
 

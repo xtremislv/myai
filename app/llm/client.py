@@ -417,6 +417,9 @@ def _fallback(exc: Exception, choice, said: list[bool]):
                                                        "InternalServerError", "RateLimitError"):
         return None
     tier = model_manager.FALLBACK_TIER.get(choice.tier)
+    if tier in ("complex", "deep") and choice.tier in ("light", "standard") \
+            and model_manager.month_summary()["mode"] != "normal":
+        tier = "light"  # over, or on course to pass, the month's budget: an outage doesn't switch to a dearer model
     model = model_manager.models().get(tier or "")
     if not model or model == choice.model:
         return None

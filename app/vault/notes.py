@@ -21,12 +21,8 @@ _NONCE = 12
 
 
 def _key(session: Session) -> bytes:
-    vault = AESGCMVault(session)
-    raw = vault.get(NOTES_KEY_NAME)
-    if raw is None:
-        raw = base64.b64encode(os.urandom(32)).decode()
-        vault.put(NOTES_KEY_NAME, raw)
-    return base64.b64decode(raw)
+    return base64.b64decode(
+        AESGCMVault(session).create(NOTES_KEY_NAME, lambda: base64.b64encode(os.urandom(32)).decode()))
 
 
 def encrypt(session: Session, text: str, context: str) -> str:

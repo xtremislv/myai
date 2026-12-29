@@ -205,10 +205,11 @@ def _pdf_text(data: bytes, max_pages: int = MAX_PDF_PAGES) -> str | None:
 
 
 def context_for_thread(session: Session, key: bytes, owner_id: str, thread_id: str) -> str | None:
-    """What the model may read from this thread's live attachments, for one turn."""
+    """What the model may read from this thread's live attachments, for one turn: in the order they were added, but
+    the newest get the room first (the file just attached is the one being asked about)."""
     parts: list[str] = []
     remaining = MAX_CONTEXT_CHARS
-    for row in _live_rows(session, owner_id, thread_id):
+    for row in reversed(_live_rows(session, owner_id, thread_id)):
         meta = _describe(row, key)
         try:
             data = user_keys.decrypt_bytes(key, _get(row.artifacts[0]["ref"]), row.id)
@@ -229,4 +230,4 @@ def context_for_thread(session: Session, key: bytes, owner_id: str, thread_id: s
                 f"\n[truncated: only part of this file fits here. To summarize or extract from all of it, "
                 f"use summarize_large with source \"{meta['name']}\"]")
             parts.append(f"--- {meta['name']} ---\n{shown}{cut}")
-    return "\n\n".join(parts) or None
+    return "\n\n".join(reversed(parts)) or None

@@ -82,6 +82,13 @@ class ChatIn(BaseModel):
     mode: Literal["auto", "single", "team", "agents"] = "auto"
 
 
+TASK_NOTES = {
+    "done": "The team has handled this. They'll message you if there's something you need to know.",
+    "denied": "The team decided not to go ahead with this. Ask them if you need to know why.",
+    "failed": "This stopped before it finished. The team has been told.",
+}
+
+
 class ConfirmOut(BaseModel):
     """An action the assistant wants to take in a private chat, shown for the person to confirm.
     Sent to the owner only, never stored outside their encrypted chat."""
@@ -116,7 +123,7 @@ _TOOL_SORTER = ThreadPoolExecutor(max_workers=8, thread_name_prefix="tool-sort")
 
 def confirm_out(pending: dict) -> ConfirmOut:
     args = pending.get("args") or {}
-    shown = {k: str(v)[:4000] for k, v in args.items() if v not in ("", None) and k != "category"}
+    shown = {k: str(v) for k, v in args.items() if v not in ("", None) and k != "category"}
     if pending["tool"] == "send_mail":
         box = str(args.get("category") or "personal").lower()
         shown = {"from": MAILBOX_LABELS.get(box, "your own mailbox"), **shown}
@@ -220,12 +227,13 @@ def _before_the_model(
     whose conversation key isn't the person's) keeps it out of the app's chat list."""
     history = execution.private_history(subject, body.thread_id, key)[-WORK_CONTEXT_MESSAGES:]
     recent = history[-RECENT_MESSAGES:]
+    said = [m for m in history if m["role"] == "user"][-guards.WORK_RECENT:]  # "for the office", two messages ago
     mine = _departments_of(subject)
     others = {d.name: d.description for d in DEFAULT_DEPARTMENTS if d.name not in mine and d.name != "admin"}
     # Which tool groups the message needs (toolsel.py) is asked alongside triage, so it costs no
     # extra wait; the agent then sees only those tools.
     sorting = _TOOL_SORTER.submit(toolsel.sort_message, body.message, recent)
-    sorted_message = guards.triage(body.message, mine, recent, others)
+    sorted_message = guards.triage(body.message, mine, recent, others, said=said)
     mode = sorted_message.mode if body.mode == "auto" else body.mode
     try:
         tool_groups.set(sorting.result(timeout=toolsel.TIMEOUT))
@@ -506,9 +514,11 @@ def _work_turns(history: list[dict]) -> list[dict]:
 
 
 def _work_thread(session: Session, subject_id: str, thread_id: str) -> str:
-    """A run paused on an approval cannot take new work, but the chat should carry on, so
-    new work starts a fresh run."""
-    if approvals_store.pending_for_thread(session, scoped_thread(subject_id, thread_id)) is None:
+    """A run paused on an approval, or carrying out an approved action, cannot take new work, but the chat should
+    carry on, so new work starts a fresh run."""
+    key = scoped_thread(subject_id, thread_id)
+    if (approvals_store.pending_for_thread(session, key) is None
+            and approvals_store.running_for_thread(session, key) is None):
         return thread_id
     return f"{thread_id}~{uuid.uuid4().hex[:8]}"
 
@@ -679,29 +689,46 @@ def thread_confirm_stream(
     return _run_and_relay(subject, thread_id, "", "confirm", work, bind=bind)
 
 
-def _confirm_now(thread_id: str, body: ConfirmIn, subject: Subject, key: bytes, session: Session,
-                 pending: dict, made: list) -> ChatOut:
-    if body.as_work and pending["tool"] == "browser_commit":
-        # Work purchases are paid with company details by Accounts, never from personal ones.
-        args = pending["args"]
+def _order_for_accounts(session: Session, subject: Subject, thread_id: str, args: dict) -> None:
+    """Put the order in the Accounts inbox, once: the same order from this chat still waiting there is not added
+    again (a retry after a failure)."""
+    message = f"Order for work, prepared in a chat: {args.get('summary', '')}".strip()
+    waiting = (
+        session.query(DepartmentTask)
+        .filter(DepartmentTask.requester_id == subject.id, DepartmentTask.chat_thread == thread_id,
+                DepartmentTask.state == "queued", DepartmentTask.message == message)
+        .first()
+    )
+    if waiting is None:
         guards.forward_to_account(
             session, kind="order", requester_id=subject.id, chat_thread=thread_id, mode="agents",
-            thread_id=f"{thread_id}~order-{uuid.uuid4().hex[:6]}",
-            message=f"Order for work, prepared in a chat: {args.get('summary', '')}".strip(),
+            thread_id=f"{thread_id}~order-{uuid.uuid4().hex[:6]}", message=message,
         )
+
+
+def _confirm_now(thread_id: str, body: ConfirmIn, subject: Subject, key: bytes, session: Session,
+                 pending: dict, made: list) -> ChatOut:
+    to_accounts = body.as_work and pending["tool"] == "browser_commit"
+    if to_accounts:
+        # Work purchases are paid with company details by Accounts, never from personal ones.
         reason = ("the person said this order is for work: it was sent to the Accounts team, who will place it "
                   "with the company's details. Tell them it's with Accounts and they can follow it in this chat")
         body = ConfirmIn(approve=False)
     else:
         reason = "" if body.approve else "the person said no"
+    context = attachments.context_for_thread(session, key, subject.id, thread_id)
+    files = attachments.files_for_thread(session, key, subject.id, thread_id)
     release_connection(session)  # the model call below can take a while
     with _private_slot(subject) as free:
         if not free:
             raise _Refused(BUSY_MESSAGE)
+        if to_accounts:  # only now that it goes ahead: "busy, try again" must not leave an order behind each time
+            _order_for_accounts(session, subject, thread_id, pending["args"])
+            release_connection(session)
         try:
             out = execution.resume_private(
                 subject, thread_id, key, approved=body.approve, tool=pending["tool"], args=pending["args"],
-                mode=pending["mode"], reason=reason,
+                mode=pending["mode"], reason=reason, attachments=context, files=files,
             )
         except execution.StaleApproval as e:
             raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
@@ -735,7 +762,10 @@ def thread_requests(
         ],
         *[
             ChatRequestOut(
-                id=t.id, kind="task", department=t.department, label=t.kind, state=t.state, result=t.result
+                id=t.id, kind="task", department=t.department, label=t.kind, state=t.state,
+                # The run used the department's tools: only its members see what it wrote. Others hear from the
+                # member who processed it (routes_request.reply_to_requester).
+                result=t.result if t.department in subject.roles else TASK_NOTES.get(t.state),
             )
             for t in tasks
         ],

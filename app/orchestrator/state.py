@@ -20,7 +20,7 @@ def per_turn(old: list | None, new: list | None) -> list:
 
 # Counters that are per request; execution.run sets them to 0 for every new message.
 TURN_COUNTERS = ("tool_rounds", "research_steps", "reflections", "handoffs", "agent_rounds", "agent_start", "order_nudges",
-                 "rescues", "rescue_left")
+                 "rescues", "rescue_left", "rescued_here")
 TURN_LISTS = ("research_notes", "review_notes", "assignments")
 
 
@@ -54,4 +54,5 @@ class AgentState(TypedDict, total=False):
     agent_start: int                # index in messages where the current task's own work begins
     order_nudges: int               # times a shopping specialist was sent back to finish an order
     rescues: int                    # 1 once this request got stuck and was stepped up (nodes.stuck_signals)
+    rescued_here: int               # 1 while the specialist that got stuck is working (its extra rounds)
     rescue_left: int                # model calls still stepped up (nodes.RESCUE_STEPS; ends with the stuck agent's report)

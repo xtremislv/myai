@@ -24,6 +24,7 @@ MAX_VERSIONS = 5
 TRASH_DAYS = 7
 MAX_PATH = 300
 QUOTA_BYTES = 500 * 1024 * 1024
+STORED_BYTES = 3 * QUOTA_BYTES  # with old versions and the trash
 
 
 class FileError(ValueError):
@@ -160,6 +161,14 @@ def list_files(session: Session, key: bytes, owner_id: str, folder: str = "", *,
 
 
 def used_bytes(session: Session, owner_id: str) -> int:
+    """What the person's files take up: the files they have. Old versions and the trash clear themselves, so they
+    don't count here (deleting files then makes room at once); they have a limit of their own, STORED_BYTES."""
+    rows = session.query(UserFile).filter(UserFile.owner_id == owner_id, UserFile.deleted_at.is_(None)).all()
+    return sum(r.size or 0 for r in rows)
+
+
+def stored_bytes(session: Session, owner_id: str) -> int:
+    """Everything kept for them, old versions and trash included."""
     rows = session.query(UserFile).filter(UserFile.owner_id == owner_id).all()
     return sum(v.get("size", 0) for r in rows for v in (r.versions or []))
 
@@ -196,9 +205,13 @@ def write(
     limit = limit or get_settings().attachment_max_bytes
     if len(data) > limit:
         raise FileError(f"files are limited to {limit // (1024 * 1024)} MB")
-    if used_bytes(session, owner_id) + len(data) > QUOTA_BYTES:
-        raise FileError("your files are full: delete some first")
     found = _find(session, key, owner_id, path)
+    replaced = (found[0].size or 0) if found else 0
+    if used_bytes(session, owner_id) - replaced + len(data) > QUOTA_BYTES:
+        raise FileError("your files are full: delete some first")
+    if stored_bytes(session, owner_id) + len(data) > STORED_BYTES:
+        raise FileError(f"old versions and deleted files take up too much room: deleted files clear after {TRASH_DAYS} "
+                        "days, then try again")
     now = _now()
     if found is None:
         row = UserFile(

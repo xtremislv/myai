@@ -106,6 +106,7 @@ class ApprovalOut(BaseModel):
     state: str
     tool: str
     tool_args: dict
+    task_id: str | None = None
 
 
 class DecisionIn(BaseModel):
@@ -132,13 +133,13 @@ def list_approvals(
             id=a.id, department=a.department, subject_id=a.subject_id,
             subject_name=names.get(a.subject_id, a.subject_id),
             message=a.message, thread_id=a.thread_id, mode=a.mode, state=a.state,
-            tool=a.tool, tool_args=a.tool_args,
+            tool=a.tool, tool_args=a.tool_args, task_id=a.task_id,
         )
         for a in rows
     ]
 
 
-def _may_decide(subject: Subject, session: Session, approval_id: str) -> None:
+def _may_decide(subject: Subject, session: Session, approval_id: str, *, approve: bool = False) -> None:
     from app.db.session import Approval
 
     _decider(subject, session)
@@ -148,6 +149,9 @@ def _may_decide(subject: Subject, session: Session, approval_id: str) -> None:
     if not approvals_store.may_decide(subject.roles, row):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "company payments are approved by the Accounts team"
                             if approvals_store.for_accounts(row) else "only the admin decides this")
+    if approve and approvals_store.needs_someone_else(session, row, subject.id):
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            "you raised this payment: another Accounts member has to approve it")
 
 
 @router.post("/v1/approvals/{approval_id}/approve", response_model=RequestOut)
@@ -157,7 +161,7 @@ def approve(
     session: Session = Depends(get_session),
     body: DecisionIn | None = None,
 ) -> RequestOut:
-    _may_decide(admin, session, approval_id)
+    _may_decide(admin, session, approval_id, approve=True)
     reason = body.reason if body else ""
     row, won = approvals_store.decide(session, approval_id, approve=True, decided_by=admin.id, reason=reason)
     if row is None:
@@ -247,6 +251,39 @@ def process_task(
     if not claimed:
         raise HTTPException(status.HTTP_409_CONFLICT, f"already {task.state}")
     return RequestOut(**execute_task(session, task, subject.id).__dict__)
+
+
+class TaskReplyIn(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+
+
+@router.post("/v1/inbox/{task_id}/reply", status_code=status.HTTP_204_NO_CONTENT)
+def reply_to_requester(
+    task_id: str,
+    body: TaskReplyIn,
+    subject: Subject = Depends(current_subject),
+    session: Session = Depends(get_session),
+) -> None:
+    """A member writes to the person who asked for this task: the run's own answer never goes to them by itself.
+    Accounts' rules for messages to others apply (app/sharing.py: no financial details)."""
+    from app import sharing
+    from app.departments.packs import NOTE_ONLY_ROLES
+    from app.reminders import service
+
+    task = session.get(DepartmentTask, task_id)
+    if task is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "task not found")
+    if not _member(subject, task.department):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, f"not a member of '{task.department}'")
+    strict = task.department in NOTE_ONLY_ROLES
+    found = sharing.screen(body.text, strict)
+    if not found and strict and (why := sharing.crucial(body.text)):
+        found = [why]
+    if found:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            f"Not sent: it seems to contain {', '.join(found)}. Leave that out.")
+    sender = _usernames(session, {subject.id}).get(subject.id, "Accounts")
+    service.notify(session, task.requester_id, "share", f"About your {task.kind} request, from {sender}", body.text)
 
 
 # ---- Reports: NSFW flags (hr, admin) and finance notices (account) ----

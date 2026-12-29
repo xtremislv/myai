@@ -6,6 +6,8 @@ each dependency by name only: error details can hold hosts or credentials.
 from __future__ import annotations
 
 import logging
+import threading
+import time
 
 import httpx
 from sqlalchemy import text
@@ -51,11 +53,33 @@ def _model_server() -> None:
     response.raise_for_status()
 
 
+MODEL_CHECK_SECONDS = 20
+_model_lock = threading.Lock()
+_model_checked: tuple[float, bool] = (float("-inf"), False)
+
+
+def _model_server_lately() -> None:
+    """/readyz is public: the model API is asked at most every MODEL_CHECK_SECONDS, however often it is opened."""
+    global _model_checked
+    with _model_lock:
+        when, ok = _model_checked
+        if time.monotonic() - when >= MODEL_CHECK_SECONDS:
+            try:
+                _model_server()
+                ok = True
+            except Exception as e:  # noqa: BLE001
+                logger.warning("readiness: model check failed (%s)", type(e).__name__)
+                ok = False
+            _model_checked = (time.monotonic(), ok)
+    if not ok:
+        raise RuntimeError("the model API is unavailable")
+
+
 CHECKS = {
     "postgres": _postgres,
     "redis": _redis,
     "object_storage": _object_storage,
-    "model_server": _model_server,
+    "model_server": _model_server_lately,
 }
 
 

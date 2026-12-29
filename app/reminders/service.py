@@ -10,6 +10,7 @@ import logging
 import uuid
 from collections.abc import Callable
 
+from cryptography.exceptions import InvalidTag
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -60,7 +61,7 @@ def create(
     zone = zone_of(session.get(User, owner_id))
     due = when_.parse(when, now or _now(), zone)
     row = Reminder(
-        id=uuid.uuid4().hex, owner_id=owner_id, due_at=due, repeat=repeat, email=email,
+        id=uuid.uuid4().hex, owner_id=owner_id, due_at=due, repeat=when_.stored_repeat(repeat, due, zone), email=email,
         source=source, source_ref=source_ref, state="pending",
     )
     row.encrypted_text = notes.encrypt(session, text, _text_ctx(row.id))
@@ -73,6 +74,17 @@ def text_of(session: Session, row: Reminder) -> str:
     return notes.decrypt(session, row.encrypted_text, _text_ctx(row.id))
 
 
+UNREADABLE = "(this text can't be read any more)"
+
+
+def _readable(read: Callable[[], str]) -> str:
+    """One damaged row must not hide all the others."""
+    try:
+        return read()
+    except (InvalidTag, ValueError):
+        return UNREADABLE
+
+
 def pending(session: Session, owner_id: str) -> list[dict]:
     zone = zone_of(session.get(User, owner_id))
     rows = (
@@ -83,8 +95,8 @@ def pending(session: Session, owner_id: str) -> list[dict]:
     )
     return [
         {
-            "id": r.id, "text": text_of(session, r), "due_at": _aware(r.due_at),
-            "due": when_.describe(_aware(r.due_at), zone), "repeat": r.repeat, "email": r.email,
+            "id": r.id, "text": _readable(lambda r=r: text_of(session, r)), "due_at": _aware(r.due_at),
+            "due": when_.describe(_aware(r.due_at), zone), "repeat": when_.repeat_name(r.repeat), "email": r.email,
             "source": r.source,
         }
         for r in rows
@@ -139,8 +151,8 @@ def notifications(session: Session, owner_id: str, *, unread_only: bool = False,
     return [
         {
             "id": r.id, "kind": r.kind, "created_at": _aware(r.created_at), "read": r.read_at is not None,
-            "title": notes.decrypt(session, r.encrypted_title, f"notification:{r.id}:title"),
-            "body": notes.decrypt(session, r.encrypted_body, f"notification:{r.id}:body"),
+            "title": _readable(lambda r=r: notes.decrypt(session, r.encrypted_title, f"notification:{r.id}:title")),
+            "body": _readable(lambda r=r: notes.decrypt(session, r.encrypted_body, f"notification:{r.id}:body")),
         }
         for r in rows
     ]
@@ -191,29 +203,42 @@ def deliver_due(session: Session, now: dt.datetime | None = None, emailer: Email
         .limit(500)
         .all()
     )
-    for row in due:
-        user = session.get(User, row.owner_id)
-        if user is None or user.disabled:
-            row.state = "cancelled"
-            session.commit()
-            continue
-        text = text_of(session, row)
-        notify(session, row.owner_id, "reminder", text, f"Reminder set for {when_.describe(_aware(row.due_at), zone_of(user))}")
-        if row.email or (user.prefs or {}).get("email_reminders"):
-            try:
-                emailer(session, user, f"Reminder: {text[:80]}", text)
-            except Exception as e:  # noqa: BLE001 - the in-app reminder already went out
-                logger.warning("reminder email failed: %s", type(e).__name__)
-        nxt = when_.next_occurrence(_aware(row.due_at), row.repeat, zone_of(user))
-        while nxt is not None and nxt <= now:  # the server was down: skip missed repeats
-            nxt = when_.next_occurrence(nxt, row.repeat, zone_of(user))
-        row.sent_at = now
-        if nxt is None:
-            row.state = "sent"
-        else:
-            row.due_at = nxt
+    delivered = 0
+    for reminder_id in [row.id for row in due]:
+        try:
+            delivered += _deliver(session, reminder_id, now, emailer)
+        except Exception as e:  # noqa: BLE001 - one bad reminder must not stop everyone else's; tried again next tick
+            session.rollback()
+            logger.error("a reminder could not be delivered: %s", type(e).__name__)
+    return delivered
+
+
+def _deliver(session: Session, reminder_id: str, now: dt.datetime, emailer: Emailer) -> int:
+    row = session.get(Reminder, reminder_id)
+    if row is None or row.state != "pending":
+        return 0
+    user = session.get(User, row.owner_id)
+    if user is None or user.disabled:
+        row.state = "cancelled"
         session.commit()
-    return len(due)
+        return 1
+    text = _readable(lambda: text_of(session, row))
+    notify(session, row.owner_id, "reminder", text, f"Reminder set for {when_.describe(_aware(row.due_at), zone_of(user))}")
+    if row.email or (user.prefs or {}).get("email_reminders"):
+        try:
+            emailer(session, user, f"Reminder: {text[:80]}", text)
+        except Exception as e:  # noqa: BLE001 - the in-app reminder already went out
+            logger.warning("reminder email failed: %s", type(e).__name__)
+    nxt = when_.next_occurrence(_aware(row.due_at), row.repeat, zone_of(user))
+    while nxt is not None and nxt <= now:  # the server was down: skip missed repeats
+        nxt = when_.next_occurrence(nxt, row.repeat, zone_of(user))
+    row.sent_at = now
+    if nxt is None:
+        row.state = "sent"
+    else:
+        row.due_at = nxt
+    session.commit()
+    return 1
 
 
 def erase_owner(session: Session, owner_id: str) -> int:

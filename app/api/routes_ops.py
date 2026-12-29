@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db.session import OpsAlert, get_session
+from app.observability import where
 from app.reminders import delivery, service
 
 logger = logging.getLogger(__name__)
@@ -80,8 +81,8 @@ def record(session: Session, alerts: list[AlertIn], now: dt.datetime | None = No
 def _email(session: Session, title: str, summary: str) -> None:
     try:
         delivery.email_admins(session, title, summary or title)
-    except Exception:  # noqa: BLE001 - the bell notice is already saved; mail is best effort
-        logger.warning("could not email alert %r", title, exc_info=True)
+    except Exception as e:  # noqa: BLE001 - the bell notice is already saved; mail is best effort
+        logger.warning("could not email alert %r: %s", title, where(e))
 
 
 @router.post("/alerts/api/v2/alerts")

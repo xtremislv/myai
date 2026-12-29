@@ -299,14 +299,22 @@ def usage_of(usage: Any) -> SimpleNamespace | None:
                            prompt_tokens_details=SimpleNamespace(cached_tokens=read))
 
 
+# In place of the arguments of a call the length limit cut off (nodes.run_tool answers it with an error).
+CUT_OFF = {"_cut_off": True}
+REFUSED = "I can't help with that request."
+
+
 def reply_parts(message: Any) -> tuple[str, list[dict[str, Any]]]:
     text = "".join(b.text for b in message.content if getattr(b, "type", "") == "text")
     calls = [{"id": b.id, "name": b.name, "args": b.input if isinstance(b.input, dict) else {"value": b.input}}
              for b in message.content if getattr(b, "type", "") == "tool_use"]
     if message.stop_reason == "refusal":
         logger.warning("model declined a request (stop_reason refusal)")
+        calls, text = [], text if text.strip() else REFUSED
     elif message.stop_reason == "max_tokens":
         logger.info("reply cut at max_tokens")
+        if calls and getattr(message.content[-1], "type", "") == "tool_use":
+            calls[-1]["args"] = dict(CUT_OFF)  # half-written arguments can still look complete: never run them
     return text, calls
 
 

@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.db.session import User
 from app.mail import connector, summary
+from app.observability import where
 from app.reminders import service
 from app.reminders import when as when_
 from app.vault.aesgcm_vault import AESGCMVault
@@ -154,7 +155,7 @@ def run_due(session: Session, now: dt.datetime | None = None) -> int:
             try:
                 run_for(session, user, now)
                 count += 1
-            except Exception:  # noqa: BLE001 - one person's digest must not stop the others
-                logger.exception("digest failed")
+            except Exception as e:  # noqa: BLE001 - one person's digest must not stop the others
+                logger.error("digest failed: %s", where(e))
                 session.rollback()
     return count

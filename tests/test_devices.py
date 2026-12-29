@@ -331,7 +331,7 @@ def test_a_crash_report_is_logged_and_limited(api, caplog):
             "trace": "java.lang.IllegalStateException: boom\n\tat com.techwiser.twai.TwApp.onCreate(TwApp.kt:38)"}
     with caplog.at_level(logging.WARNING, logger="app.api.routes_devices"):
         assert api.client.post("/v1/app/crash", json=body).status_code == 204  # no sign-in needed
-    assert "ANDROID CRASH app=1.0.70" in caplog.text and "TwApp.kt:38" in caplog.text
+    assert "ANDROID CRASH app='1.0.70'" in caplog.text and "TwApp.kt:38" in caplog.text
     assert api.client.post("/v1/app/crash", json={**body, "trace": ""}).status_code == 422
     for _ in range(29):
         api.client.post("/v1/app/crash", json=body)

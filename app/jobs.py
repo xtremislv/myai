@@ -16,15 +16,19 @@ import datetime as dt
 import json
 import logging
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from app.observability import where
+
 logger = logging.getLogger(__name__)
 
 MAX_PER_PERSON = 1   # running at once
 MAX_RUNNING = 3      # across everyone: the GPU is shared with live chats
+NOTICE_RETRY = 2     # seconds before a notice that failed is tried once more
 KEEP_FINISHED = 20   # finished jobs remembered per person
 
 
@@ -72,8 +76,8 @@ def _mark(job: Job) -> None:
         folder = _markers()
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         (folder / f"{job.id}.json").write_text(json.dumps({"id": job.id, "owner": job.owner, "title": title}))
-    except Exception:  # noqa: BLE001 - the job runs anyway
-        logger.info("job marker not written", exc_info=True)
+    except Exception as e:  # noqa: BLE001 - the job runs anyway
+        logger.info("job marker not written: %s", where(e))
 
 
 def _unmark(job: Job) -> None:
@@ -103,8 +107,8 @@ def report_interrupted() -> int:
                                    "The server restarted while this was running, so it stopped before it "
                                    "finished. Ask the assistant to start it again.")
                     count += 1
-        except Exception:  # noqa: BLE001 - one bad marker must not stop the others
-            logger.warning("interrupted job not reported", exc_info=True)
+        except Exception as e:  # noqa: BLE001 - one bad marker must not stop the others
+            logger.warning("interrupted job not reported: %s", where(e))
         path.unlink(missing_ok=True)
     return count
 
@@ -143,13 +147,22 @@ def start(owner: str, title: str, work: Callable[[Callable[[str], None]], str],
 
         background.set(True)  # this job's model calls give way to live chats
         try:
-            job.result = work(progress)
-            job.status = "done"
-            notify(owner, f"Ready: {title}", job.result)
-        except Exception as e:  # noqa: BLE001 - reported to the person, not raised
-            logger.exception("background job failed")
-            job.status, job.result = "failed", f"{type(e).__name__}: {str(e)[:300]}"
-            notify(owner, f"Couldn't finish: {title}", f"The job stopped: {job.result}. Ask the assistant to try again.")
+            try:
+                job.result = work(progress)
+                job.status = "done"
+                news = (f"Ready: {title}", job.result)
+            except Exception as e:  # noqa: BLE001 - reported to the person, not raised
+                logger.error("background job failed: %s", where(e))
+                job.status, job.result = "failed", f"{type(e).__name__}: {str(e)[:300]}"
+                news = (f"Couldn't finish: {title}", f"The job stopped: {job.result}. Ask the assistant to try again.")
+            for again in (True, False):  # the notice failing doesn't change how the job ended
+                try:
+                    notify(owner, *news)
+                    break
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("job notice not sent: %s", where(e))
+                    if again:
+                        time.sleep(NOTICE_RETRY)
         finally:
             job.finished = dt.datetime.now(dt.timezone.utc)
             _unmark(job)
@@ -182,12 +195,12 @@ def _notify(owner: str, title: str, body: str, alerts: Alerts | None = None) -> 
                 if user is not None and not delivery.email_person(session, user, title, body):
                     service.notify(session, owner, "job", "Couldn't email the result",
                                    "No email address or notification mailbox is set up. The result is above.")
-            except Exception:  # noqa: BLE001 - the bell notification already went out
-                logger.warning("job result email failed", exc_info=True)
+            except Exception as e:  # noqa: BLE001 - the bell notification already went out
+                logger.warning("job result email failed: %s", where(e))
         if alerts.remind_at.strip() and title.startswith("Ready"):
             try:
                 service.create(session, owner, alerts.remind_at, f"Look at: {title.removeprefix('Ready: ')}")
-            except Exception:  # noqa: BLE001
-                logger.warning("job reminder not set", exc_info=True)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("job reminder not set: %s", where(e))
                 service.notify(session, owner, "job", "Couldn't set the reminder",
                                f"'{alerts.remind_at}' isn't a time I understand. Set one yourself if you need it.")

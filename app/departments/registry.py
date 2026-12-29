@@ -21,6 +21,11 @@ def _policy_id(subject: str, effect: str, action: str, resource: str) -> str:
     return hashlib.sha1(raw).hexdigest()
 
 
+def is_built_in(row: ACLPolicy) -> bool:
+    """A policy from packs.py: its id is the hash of its own fields. Hand-made ones have random ids."""
+    return row.id == _policy_id(row.subject, row.effect, row.action, row.resource)
+
+
 def _grants_json(spec: DepartmentSpec) -> list[dict]:
     return [{"resource": g.resource, "actions": list(g.actions), "effect": g.effect} for g in spec.grants]
 
@@ -69,8 +74,7 @@ def seed_departments(session: Session) -> dict:
     # own fields; hand-made ones (admin API) have random ids and are left alone.
     removed = 0
     for row in session.query(ACLPolicy).all():
-        built_in = row.id == _policy_id(row.subject, row.effect, row.action, row.resource)
-        if built_in and row.id not in wanted:
+        if is_built_in(row) and row.id not in wanted:
             session.delete(row)
             removed += 1
     session.commit()

@@ -259,7 +259,11 @@ COMMIT_WORDS = re.compile(
     r"reserve|subscribe|send|submit|sign up|register|delete|transfer|donate|proceed to pay|"
     # Undoing what the person asked for (seen 2026-11-04: the agent clicked "Empty Cart" mid-checkout).
     r"empty (?:cart|bag|basket)|clear (?:cart|bag|basket)|remove|discard|"
-    r"cancel (?:booking|order|subscription|reservation)|complete (?:booking|purchase|order))\b",
+    r"cancel (?:booking|order|subscription|reservation)|complete (?:booking|purchase|order)|"
+    r"withdraw|authori[sz]e|approve)\b"
+    # Only as the button's own action: "Blog posts", "Save 20%" and "Save for later" commit nothing (audit 2026-12-29).
+    r"|^\W*(?:post|publish|save)(?:\s+(?:now|it|this|all|changes?|and \w+|& \w+|comment|reply|review|answer|ad|listing|"
+    r"article|page|settings|details|address|profile|draft))?\W*$",
     re.IGNORECASE,
 )
 SENSITIVE_FIELD = re.compile(
