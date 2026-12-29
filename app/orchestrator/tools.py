@@ -1666,6 +1666,78 @@ def ask_person_for_card(state: dict[str, Any], fields: str) -> str:
     return f"The person now sees {whose} card form for {site} in the chat." + stop
 
 
+def ask_person_for_login(state: dict[str, Any], fields: str) -> str:
+    """Sign in on this page (app/loginform.py). Work: the department's saved login for the site is typed at once if there
+    is one; otherwise, and in private chat, the person picks or enters a login in TW-ai's secure form. You never see it.
+    fields = the page's refs, e.g. "username=12, password=13"."""
+    from app import loginform
+    from app.browsing import logins
+    from app.browsing.browser import browser
+    from app.orchestrator.context import browser_request, channel, work_task
+    from app.wallet import WalletError, insecure, site_of
+
+    if (err := _enforce(state, "read", "web", "browse")) is not None:
+        return err
+    try:
+        wanted = loginform.parse_fields(fields)
+    except loginform.LoginError as e:
+        return f"ERROR: {e}"
+    department = (state.get("scratchpad") or {}).get("department") or ""
+    scope, _ = _browser_scope(state)
+    owner = _subject(state).id
+    b = browser()
+    key = logins.session_key(owner, scope)
+    if not b.has(key):
+        return "ERROR: no page is open. Open the sign-in page first."
+    try:
+        url = b.call(b.url_of, key)
+    except Exception as e:  # noqa: BLE001
+        return f"ERROR: no page is open ({type(e).__name__})"
+    site = site_of(url)
+    if why := insecure(url):
+        return f"ERROR: {why}, so no login is typed there."
+    task = work_task.get() or ""
+    filled = (f"The login was typed into the page on {site}; you don't see it. Now press its Sign in or Continue "
+              "button and read the page.")
+    try:
+        if loginform.fill_held(owner, scope, wanted, site):
+            return filled
+        # An inbox task is another person's request: there, the member processing it says yes to the sign-in.
+        if department and not task:
+            with SessionLocal() as session:
+                if loginform.fill_department(session, owner, department, wanted, site):
+                    return filled
+    except (loginform.LoginError, WalletError) as e:
+        return f"ERROR: {e}"
+    stop = (" Stop here and end this turn with one short line. When it's entered you'll get a message saying so: "
+            "then read the page and carry on.")
+    if channel.get() == "whatsapp":
+        from app.whatsapp import bot
+
+        sent = bot.send_login_link(owner, loginform.ask(owner, scope, wanted, site, "whatsapp", department=department),
+                                   site, department)
+        return sent if sent.startswith("ERROR") else (
+            f"The person was sent a link to TW-ai's secure login form for {site}." + stop)
+    holder = browser_request.get()
+    if holder is None and department and task:
+        from app.reminders import service
+        from app.whatsapp import links
+
+        token = loginform.ask(owner, scope, wanted, site, "task", department=department, task=task)
+        with SessionLocal() as session:
+            service.notify(session, owner, "alert", f"Login needed on {site}",
+                           f"A work request you are processing needs to sign in to {site}. Pick or enter the login here "
+                           f"within 10 minutes: {links.base_url()}/ui/#login={token}")
+        return (f"The member processing this task was sent the login form for {site}. Stop here and report 'WAITING FOR "
+                "PERSON: login'. The task carries on by itself once it's entered.")
+    if holder is None:
+        return ("Nobody is watching this run live, so the login form can't be shown now. Tell the person what is "
+                "needed; they can ask again in a chat.")
+    token = loginform.ask(owner, scope, wanted, site, "app", department=department)
+    holder.update({"scope": scope, "login": {"token": token, "site": site}})
+    return f"The person now sees TW-ai's secure login form for {site} in the chat." + stop
+
+
 def product_search(state: dict[str, Any], query: str, site: str = "") -> str:
     """Products on shopping sites (Amazon, Flipkart; or site=croma / reliancedigital / all)."""
     if (err := _enforce(state, "read", "web", "search")) is not None:
@@ -2947,6 +3019,7 @@ TOOLS: dict[str, Callable[..., Any]] = {
     "ask_person_for_code": ask_person_for_code,
     "show_payment_qr": show_payment_qr,
     "ask_person_for_card": ask_person_for_card,
+    "ask_person_for_login": ask_person_for_login,
     "browser_open": browser_open,
     "browser_read": browser_read,
     "browser_click": browser_click,
@@ -3116,6 +3189,12 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
                            "boxes or dropdowns). The person picks a saved card or types one in TW-ai's secure form "
                            "(on WhatsApp they get a link), with the CVV; you never see it. Never ask for card numbers "
                            "or a CVV in the chat, and never type them. Then stop and wait.",
+    "ask_person_for_login": "To sign in to a website: call this with the refs of the sign-in fields on the page, e.g. "
+                            "'username=12, password=13', or just the one the page shows (call it again on the next "
+                            "page). At work the department's saved login is typed in if there is one; otherwise the "
+                            "person picks a saved login or types one in TW-ai's secure form (on WhatsApp they get a "
+                            "link) and may save it. You never see it. Never ask for a password in the chat or type one. "
+                            "It says whether to go on or to stop and wait.",
     "show_payment_qr": "WhatsApp: when the payment page shows a UPI QR code, send it to the person to pay from their "
                        "own UPI app (they approve with their PIN there). Choose UPI / QR on the page first. Then stop.",
     "ask_person_for_code": "WhatsApp: when a page asks for a one-time code (OTP, verification code) the site sent "

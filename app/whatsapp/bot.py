@@ -555,16 +555,46 @@ def send_card_link(user_id: str, token: str, site: str) -> str:
     return "Sent"
 
 
-def carry_on(user_id: str, note: str) -> None:
-    """The person finished something on TW-ai's page (the card form): run the WhatsApp agent on with `note` as their
-    message, in the background like any WhatsApp message."""
+LOGIN_LINK = ("To sign in on {site}, open this secure form: {url}\n\nPick a login {whose} or enter one (you can save it "
+              "for next time). It's typed straight into {site}: it isn't sent on WhatsApp, and the assistant doesn't see "
+              "it. The link works for 10 minutes. Never send passwords in this chat.")
+
+
+def send_login_link(user_id: str, token: str, site: str, department: str = "") -> str:
+    """For tools.ask_person_for_login on WhatsApp. "Sent" or an ERROR line for the model."""
+    base = links.base_url()
+    if not base:
+        return "ERROR: login forms need the server's address (PUBLIC_APP_URL), which isn't set."
+    with SessionLocal() as session:
+        cfg = cloud.config(session)
+        link = links.get(session, user_id)
+        if cfg is None or link is None or not link.phone:
+            return "ERROR: this person has no linked WhatsApp number."
+        if not links.in_window(link):
+            return "ERROR: WhatsApp only allows replies within 24 hours of the person's last message."
+        phone = link.phone
+    whose = "saved for your department" if department else "from your saved details"
+    if not _send(cfg, phone, LOGIN_LINK.format(site=site, url=f"{base}/ui/#login={token}", whose=whose)):
+        return "ERROR: the message couldn't be sent on WhatsApp."
+    lanes.asked(user_id)
+    return "Sent"
+
+
+def carry_on(user_id: str, note: str, department: str = "") -> None:
+    """The person finished something on TW-ai's page (the card or login form): run the WhatsApp agent on with `note` as
+    their message, in the background like any WhatsApp message. department: the form was for that department's work, so
+    the note goes there, unsorted."""
     with SessionLocal() as session:
         cfg = cloud.config(session)
         link = links.get(session, user_id)
         if cfg is None or link is None or not link.phone:
             return
         thread, phone = links.thread_id(link), link.phone
-    _submit(answer, cfg, user_id, thread, phone, note)
+    _submit(_carry_on, cfg, user_id, thread, phone, note, department)
+
+
+def _carry_on(cfg: cloud.Config, user_id: str, thread: str, phone: str, note: str, department: str) -> None:
+    answer(cfg, user_id, thread, phone, note, work=department)
 
 
 def _visual(session: Session, cfg: cloud.Config, phone: str, link, message: dict) -> tuple[str, list, str] | None:
@@ -724,13 +754,13 @@ HOLD_EXCERPT = 80
 
 def answer(cfg: cloud.Config, user_id: str, thread: str, phone: str, text: str, *, runner=None, heard: str = "",
            images: list | None = None, seen: str = "", sort: tuple[str, str] | None = None,
-           message: dict | None = None, arrived: float | None = None) -> bool:
+           work: str = "", message: dict | None = None, arrived: float | None = None) -> bool:
     """Answer one message now, or put it in line while another is being answered (True). `images`: pictures the model
     looks at on this turn (a photo, or a video's frames); `seen`: the words spoken in that video; `sort`: (question,
-    "work" or "private"), the tap that answers _ask_sort; `message`: as it came from Meta; `arrived`: when
+    "work" or "private"), the tap that answers _ask_sort; `work`: a department whose work goes on (carry_on); `message`: as it came from Meta; `arrived`: when
     (time.monotonic)."""
-    work = {"text": text, "runner": runner, "heard": heard, "images": images, "seen": seen, "sort": sort}
-    item = lanes.Item({"cfg": cfg, "phone": phone, "message": message, "turn": work},
+    turn = {"text": text, "runner": runner, "heard": heard, "images": images, "seen": seen, "sort": sort, "work": work}
+    item = lanes.Item({"cfg": cfg, "phone": phone, "message": message, "turn": turn},
                       time.monotonic() if arrived is None else arrived)
     lane, place = lanes.claim(user_id, thread, item)
     if place:
@@ -739,11 +769,11 @@ def answer(cfg: cloud.Config, user_id: str, thread: str, phone: str, text: str, 
     if not lane:
         _send(cfg, phone, LINE_FULL.format(n=lanes.MAX_WAITING))
         return False
-    _turn(cfg, user_id, thread, phone, lane, work)
+    _turn(cfg, user_id, thread, phone, lane, turn)
     return False
 
 
-def _turn(cfg: cloud.Config, user_id: str, thread: str, phone: str, lane: str, work: dict) -> None:
+def _turn(cfg: cloud.Config, user_id: str, thread: str, phone: str, lane: str, turn: dict) -> None:
     """Triage and run one message like the app's chat box does, reply, then go on with the next in line. The WhatsApp
     context (channel, dashboards, what show_person sent) is this turn's only: put back afterwards."""
     from app.orchestrator.context import channel, dashboards, shown_on_whatsapp
@@ -751,7 +781,7 @@ def _turn(cfg: cloud.Config, user_id: str, thread: str, phone: str, lane: str, w
     tokens = [(var, var.set(value)) for var, value in ((channel, "whatsapp"), (dashboards, None),
                                                        (shown_on_whatsapp, []))]
     try:
-        _answer(cfg, user_id, thread, phone, **work)
+        _answer(cfg, user_id, thread, phone, **turn)
     finally:
         for var, token in reversed(tokens):
             var.reset(token)
@@ -803,7 +833,7 @@ def _drop_line(user_id: str, thread: str) -> int:
 
 
 def _answer(cfg: cloud.Config, user_id: str, thread: str, phone: str, text: str, *, runner=None, heard: str = "",
-           images: list | None = None, seen: str = "", sort: tuple[str, str] | None = None) -> None:
+           images: list | None = None, seen: str = "", sort: tuple[str, str] | None = None, work: str = "") -> None:
     from fastapi import HTTPException
 
     from app import inflight
@@ -826,9 +856,14 @@ def _answer(cfg: cloud.Config, user_id: str, thread: str, phone: str, text: str,
     ok = False
     try:
         with SessionLocal() as session:
-            first = routes_chat._before_the_model(
-                routes_chat.ChatIn(message=text, thread_id=thread, question=sort[0] if sort else None,
-                                   sort_as=sort[1] if sort else None), subject, key, session, remember=False)
+            if work:  # it is that department's already: no sorting, no question
+                question = {"message": text, "mode": "single", "department": work, "action": None}
+                first = routes_chat.Sorted("single", routes_chat._send_as_work(
+                    thread, subject, key, session, question, remember=False), text, None)
+            else:
+                first = routes_chat._before_the_model(
+                    routes_chat.ChatIn(message=text, thread_id=thread, question=sort[0] if sort else None,
+                                       sort_as=sort[1] if sort else None), subject, key, session, remember=False)
         text, finished = first.message, first.finished
         if first.question is not None:  # their answer: the pictures sent with that message, if any
             images, seen = _held_pictures(user_id, first.question["id"])

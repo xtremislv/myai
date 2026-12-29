@@ -88,7 +88,7 @@ _SECRET_QUERY = re.compile(
 
 
 # Links whose last part opens something without a sign-in: result pages and card forms.
-_SECRET_PATH = re.compile(r"(/(?:r|v1/whatsapp/page|v1/card)/)[^/?#\s\"]+", re.IGNORECASE)
+_SECRET_PATH = re.compile(r"(/(?:r|v1/whatsapp/page|v1/card|v1/site-login)/)[^/?#\s\"]+", re.IGNORECASE)
 
 
 def redact_query(text: str) -> str:

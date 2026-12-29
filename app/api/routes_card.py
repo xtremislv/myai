@@ -85,7 +85,7 @@ def submit(token: str, body: CardIn, subject: Subject = Depends(current_subject)
     if done["channel"] == "whatsapp":  # the agent carries on in the WhatsApp chat
         from app.whatsapp import bot
 
-        bot.carry_on(subject.id, cardform.entered_note(done))
+        bot.carry_on(subject.id, cardform.entered_note(done), "account" if done.get("company") else "")
     elif done["channel"] == "task":  # an Accounts inbox task carries on (in the background: it may take minutes)
         from app.request_manager import router as rm
 

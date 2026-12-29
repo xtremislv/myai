@@ -136,7 +136,7 @@ SPECIALISTS: dict[str, Specialist] = {
             tools=(
                 "browser_open", "browser_read", "browser_click", "browser_type", "browser_select",
                 "browser_scroll", "browser_back", "fetch_page", "scrape_page", "web_search",
-                "show_person", "ask_person_for_code", "show_payment_qr",  # WhatsApp only (tools_for leaves them out in the app)
+                "ask_person_for_login", "show_person", "ask_person_for_code", "show_payment_qr",  # WhatsApp only (tools_for leaves them out in the app)
             ),
             max_rounds=10,
             prompt=(
@@ -145,8 +145,9 @@ SPECIALISTS: dict[str, Specialist] = {
                 "at a time: open the site, type into the search fields, pick from suggestions, click "
                 "search, then read the results. If a field shows suggestions after typing, click the "
                 "right one. If a page is empty, wait by reading it again or scroll. If a site blocks "
-                "you or needs a login, say so and try another site. Never type passwords or card "
-                "details. Buttons that book, pay, send or submit are refused by browser_click; only "
+                "you, say so and try another site; if the task needs a sign-in, call ask_person_for_login "
+                "with the username and password fields' refs. Never type passwords or card "
+                "details yourself. Buttons that book, pay, send or submit are refused by browser_click; only "
                 "use browser_commit when the task explicitly says to complete that action."
             ),
         ),
@@ -260,7 +261,7 @@ SPECIALISTS: dict[str, Specialist] = {
                 "browser_read", "browser_click", "browser_type", "browser_select", "browser_scroll",
                 "browser_back", "ask_person_to_browse", "browser_commit", "set_reminder",
                 "list_saved_details", "fill_saved", "ask_person_for_secret", "show_person",
-                "ask_person_for_code", "ask_person_for_card", "show_payment_qr",
+                "ask_person_for_code", "ask_person_for_card", "ask_person_for_login", "show_payment_qr",
             ),
             max_rounds=16,
             prompt=(
@@ -278,7 +279,8 @@ SPECIALISTS: dict[str, Specialist] = {
                 "disabled the page first needs a delivery pincode: fill_saved the saved address's 'pincode', or "
                 "report 'NEED INFO: delivery pincode'), open the cart and "
                 "proceed to checkout. Sign in with the person's saved login (list_saved_details, then "
-                "fill_saved for username and password, then click the sign-in button). Fill the address "
+                "fill_saved for username and password, then click the sign-in button); if none is saved, or on "
+                "WhatsApp, call ask_person_for_login with the sign-in fields' refs instead. Fill the address "
                 "the same way from saved details. To pay by card, find the card fields (often inside the payment "
                 "gateway's frame, refs 1000 and up) and call ask_person_for_card with their refs (the person picks "
                 "a saved card or types one, with the CVV, in a secure form); on WhatsApp, for UPI choose UPI / QR "
@@ -304,7 +306,7 @@ SPECIALISTS: dict[str, Specialist] = {
             tools=(
                 "web_search", "fetch_page", "browser_open", "browser_read", "browser_click",
                 "browser_type", "browser_select", "browser_scroll", "browser_back", "browser_commit",
-                "book_service", "set_reminder",
+                "ask_person_for_login", "book_service", "set_reminder",
             ),
             max_rounds=12,
             prompt=(
@@ -315,7 +317,8 @@ SPECIALISTS: dict[str, Specialist] = {
                 "the site shows them), pick the best fit and fill in the booking on the provider's "
                 "site. To make the booking final, call browser_commit on the confirming button with "
                 "a one-line summary (what, when, price); a person approves it first. You never enter "
-                "card numbers or passwords: if payment or login is required, stop at that page and "
+                "card numbers or passwords yourself: if a login is required, call ask_person_for_login with "
+                "the sign-in fields' refs; if payment is required, stop at that page and "
                 "report what the person has to complete, with the link."
             ),
         ),
@@ -527,7 +530,8 @@ def _unfinished_order(name: str, state: dict[str, Any], own: list[dict[str, Any]
         return False
     called = {tc["function"]["name"] for m in own if m.get("role") == "assistant" for tc in m.get("tool_calls") or []}
     stopped_for_person = called & {"browser_commit", "ask_person_to_browse", "ask_person_for_secret", "show_person",
-                                   "ask_person_for_code", "ask_person_for_card", "show_payment_qr"}
+                                   "ask_person_for_code", "ask_person_for_card", "ask_person_for_login",
+                                   "show_payment_qr"}
     return bool(called & {"browser_open", "browser_click"}) and not stopped_for_person
 
 

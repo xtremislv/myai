@@ -988,9 +988,13 @@ function shell() {
   ));
   reloadThreads().catch(() => {}).then(() => {
     const card = /^#card=([\w-]{16,64})$/.exec(location.hash);
+    const login = /^#login=([\w-]{16,64})$/.exec(location.hash);
     if (card) {  // a card form link: from the WhatsApp bot, or an Accounts notification (app/cardform.py)
       history.replaceState(null, "", location.pathname);
       view.replaceChildren(h("div", { class: "page" }, cardForm(card[1])));
+    } else if (login) {  // a login form link (app/loginform.py)
+      history.replaceState(null, "", location.pathname);
+      view.replaceChildren(h("div", { class: "page" }, loginForm(login[1])));
     } else openChat(newThreadId());
     refreshCounts().then(() => { if (state.token) paint(); });
   });
@@ -1294,6 +1298,9 @@ async function chatView(thread, { reloadThreads, paint, open }) {
     if (b.secret) secretBox(b.scope, b.secret);
     else if (b.card) {
       messages.append(cardForm(b.card.token, { onDone: () => say("I've entered the card, please carry on.") }));
+      toBottom();
+    } else if (b.login) {
+      messages.append(loginForm(b.login.token, { onDone: () => say("I've entered the login, please carry on.") }));
       toBottom();
     } else openBrowser(b.scope, b.reason);
   };
@@ -2526,6 +2533,7 @@ async function accountView() {
     await mailSettingsCard(),
     ...(await Promise.all((await api("/v1/me/department-mailboxes")).map((d) => mailSettingsCard(d.box)))),
     await walletCard(),
+    ...(await Promise.all(state.roles.filter((r) => BROWSING.includes(r)).map((r) => departmentLoginsCard(r)))),
     await whatsappCard(),
     h("div", { class: "card" },
       h("h2", null, "Profile"),
@@ -2779,6 +2787,101 @@ function cardForm(token, { onDone } = {}) {
     box.replaceChildren(h("div", { class: "notice error" }, e.message || "This card form has expired."));
   });
   return box;
+}
+
+// The secure login form (app/loginform.py): a saved login of this site or a new one (saved if they tick it), typed by
+// the server straight into the page. Never shown to the assistant or kept in the chat.
+function loginForm(token, { onDone } = {}) {
+  const box = h("form", { class: "card confirm" }, h("div", { class: "muted" }, "Loading the login form..."));
+  const err = errorBox();
+  const path = `/v1/site-login/${encodeURIComponent(token)}`;
+  api(path).then((form) => {
+    const vault = form.department ? `the ${form.department} department's logins` : "my saved details";
+    const choice = { value: form.saved.length ? form.saved[0].id : "" };
+    const username = h("input", { type: "text", autocomplete: "off", autocapitalize: "none", spellcheck: "false", maxlength: "200" });
+    const password = h("input", { type: "password", autocomplete: "off", maxlength: "500" });
+    const reveal = h("input", { type: "checkbox", onchange: () => { password.type = reveal.checked ? "text" : "password"; } });
+    const save = h("input", { type: "checkbox", checked: true });
+    const newFields = h("div", { hidden: !!form.saved.length },
+      h("div", { class: "row wrap" }, h("label", null, "Username, email or phone", username), h("label", null, "Password", password)),
+      h("label", { class: "check small" }, reveal, h("span", null, "Show password")),
+      h("label", { class: "check small" }, save, h("span", null, `Save this login to ${vault}`)));
+    const pick = (id) => () => { choice.value = id; newFields.hidden = !!id; };
+    const options = form.saved.length
+      ? h("div", { class: "notes" },
+        form.saved.map((c, i) => h("label", { class: "check" },
+          h("input", { type: "radio", name: "login", checked: i === 0, onchange: pick(c.id) }), h("span", null, c.summary))),
+        h("label", { class: "check" }, h("input", { type: "radio", name: "login", onchange: pick("") }), h("span", null, "Another login")))
+      : null;
+    const submit = h("button", { class: "primary", type: "submit" }, "Enter login on " + form.site);
+    box.onsubmit = async (event) => {
+      event.preventDefault();
+      err.clear();
+      submit.disabled = true;
+      const body = choice.value ? { item_id: choice.value }
+        : { login: { username: username.value, password: password.value }, save: save.checked };
+      try {
+        const done = await api(path, { method: "POST", body });
+        box.replaceChildren(h("div", { class: "notice good" },
+          `Login entered on ${done.site}.` + (done.saved ? ` Saved to ${vault}.` : "")
+          + (done.channel === "whatsapp" ? " Go back to WhatsApp: the assistant carries on there." : "")
+          + (done.channel === "task" ? " The work request carries on by itself." : "")));
+        if (onDone) onDone();
+      } catch (e) { err.fail(e); submit.disabled = false; }
+    };
+    box.replaceChildren(
+      h("strong", null, icon("lock"), ` Sign in on ${form.site}` + (form.department ? ` for ${form.department} work` : "")),
+      h("p", { class: "small muted" }, `Check that ${form.site} is the site you mean. TW-ai types the login straight into it: `
+        + "the assistant never sees it, and it isn't kept in the chat."
+        + (form.department ? " Saved here, any member of the department can use it through the assistant; don't enter a personal login." : "")),
+      err, options, newFields,
+      h("div", { class: "row" }, submit),
+    );
+    (form.saved.length ? submit : username).focus();
+  }).catch((e) => {
+    box.replaceChildren(h("div", { class: "notice error" }, e.message || "This login form has expired."));
+  });
+  return box;
+}
+
+// Departments whose tools include the browser (DEPARTMENT_TOOLS in app/orchestrator/tools.py).
+const BROWSING = ["account", "researcher", "admin"];
+
+// A department's website logins (app/deptlogins.py): its members add and delete them; a saved password is never shown.
+async function departmentLoginsCard(department) {
+  const card = h("div", { class: "card" });
+  const path = `/v1/department-logins/${encodeURIComponent(department)}`;
+  const items = await api(path);
+  const error = errorBox();
+  const inputs = {};
+  const fields = h("div", { class: "row wrap" }, WALLET_FORMS.login.map(([name, label, type]) => {
+    inputs[name] = h("input", { type: type || "text", autocomplete: "off" });
+    return h("label", null, label, inputs[name]);
+  }));
+  const redraw = async () => card.replaceWith(await departmentLoginsCard(department));
+  fill(card,
+    h("h2", null, `Work logins: ${department}`),
+    h("p", { class: "muted" }, "Website logins for this department's work. The assistant types them in for any member's work requests, "
+      + "only on the login's own site, and never sees them. Members can replace or delete them; nobody is shown the password."),
+    items.length
+      ? h("div", { class: "notes" }, items.map((item) => h("div", { class: "card note" },
+        h("div", { class: "row spread" }, h("span", null, item.summary),
+          h("button", { type: "button", class: "danger", onclick: async () => {
+            if (!window.confirm(`Delete ${item.summary}?`)) return;
+            try { await api(`${path}/${item.id}`, { method: "DELETE" }); redraw(); } catch (e) { error.fail(e); }
+          } }, "Delete")))))
+      : h("div", { class: "empty" }, "No work logins yet."),
+    h("form", {
+      class: "settings",
+      onsubmit: async (event) => {
+        event.preventDefault();
+        error.clear();
+        const data = Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value]));
+        try { await api(path, { method: "POST", body: data }); redraw(); } catch (e) { error.fail(e); }
+      },
+    }, h("h3", null, "Add a login"), error, fields, h("button", { class: "primary", type: "submit" }, "Save")),
+  );
+  return card;
 }
 
 async function walletCard() {

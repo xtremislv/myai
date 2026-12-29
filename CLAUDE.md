@@ -83,6 +83,10 @@ approvals, NSFW + order-forwarding guards), and OpenTelemetry → Prometheus/Lok
   for page titles, and only show real data (no mock status or features from the design files).
 - Saved details (`app/wallet.py`) are private-chat only, encrypted with the person's key; tools fill them into
   pages via `Browser.fill_value` with a site check, and must never return values to the model.
+- Website sign-ins (owner, 2026-12-29) go through `ask_person_for_login` (`app/loginform.py`, `routes_login.py`): personal
+  logins from the person's saved details, work from the department's (`app/deptlogins.py`, key
+  `system/dept-logins-key/<department>`, members only, never shown, typed without asking except in inbox tasks). Never
+  type a password with `browser_type` or ask for one in a chat.
 - Personal purchases stay private (`guards.triage` drops an action on a private route); `browser_commit` in private
   chat uses `web:commit-private` and is always confirmed by the person. Sign-in/OTP/payment are the person's, via
   the live view (`routes_browser.py`); snapshots hide sensitive field values (`_MARK_JS`).

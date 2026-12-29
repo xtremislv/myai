@@ -409,8 +409,8 @@ def carry_on_task(task_id: str, processor_id: str, note: str) -> None:
                 session.rollback()
                 ok = False
             if not ok:
-                service.notify(session, processor_id, "alert", "A work order stopped after the card was entered",
-                               "Nothing was paid by the assistant. Check the shop's page before ordering again.")
+                service.notify(session, processor_id, "alert", "A work request stopped after you filled in its form",
+                               "Nothing was paid by the assistant. Check the site before asking for it again.")
 
     threading.Thread(target=go, name="task-carry-on", daemon=True).start()
 

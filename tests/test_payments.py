@@ -174,7 +174,7 @@ def test_on_whatsapp_the_card_form_is_a_link_and_the_agent_carries_on(db, fake, 
 
     sent, carried = [], []
     monkeypatch.setattr(bot, "send_card_link", lambda user, token, site: sent.append((user, token, site)) or "Sent")
-    monkeypatch.setattr(bot, "carry_on", lambda user, note: carried.append((user, note)))
+    monkeypatch.setattr(bot, "carry_on", lambda user, note, department="": carried.append((user, note)))
     t = channel.set("whatsapp")
     try:
         out = tools.ask_person_for_card(_private(), "number=1001, cvv=1005")

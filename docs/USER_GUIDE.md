@@ -242,7 +242,10 @@ assistant searches shops, compares price, rating, reviews and delivery, and asks
 **personal use or work**. Work orders go to the Accounts team. For personal orders it signs in and pays with your
 **Saved details** (My account): logins, cards, UPI IDs and addresses, encrypted with your key so only you can see
 them (showing one needs your password again). It fills them in without seeing them, and only on the right site.
-For your card's CVV, an OTP, or a password you haven't saved, a **secure box** appears in the chat: what you type
+For a site you haven't saved a login for, a **login form** appears (on WhatsApp: a link to it), where you can also save it.
+**Work logins** (My account, for Accounts, Research and Admin) belong to the department: any member's work requests can use
+them, and nobody is shown the password. Never type a password in the chat.
+For your card's CVV or an OTP, a **secure box** appears in the chat: what you type
 goes straight to the shop's page and isn't kept. Before anything is bought you get a card with the exact order and
 the buttons "Personal: place it" or "Work: send to Accounts". For CAPTCHAs or app approvals, a live browser
 appears where you click and type yourself.

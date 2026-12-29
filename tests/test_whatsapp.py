@@ -907,3 +907,19 @@ def test_a_scout_reel_message_never_reaches_the_chat(db, sent, monkeypatch):
     link = "https://www.instagram.com/reel/ABCDEFG/"
     bot.handle_message(_msg(f"scout {link} Flip Lamp", mid="wamid.r1"), runner=lambda *a, **k: ran.append(a) or "x")
     assert taken == [("u1", link, "Flip Lamp")] and _texts(sent)[-1] == "Added." and not ran
+
+
+def test_a_login_link_goes_out_and_department_work_carries_on_as_work(db, sent, monkeypatch):
+    from app.api import routes_chat
+    from app.request_manager.router import RMResult
+
+    _link(db)
+    monkeypatch.setattr(links, "base_url", lambda: "https://tw-ai.in")
+    assert bot.send_login_link("u1", "tok", "amazon.in", "researcher") == "Sent"
+    assert "https://tw-ai.in/ui/#login=tok" in _texts(sent)[-1] and "Never send passwords in this chat" in _texts(sent)[-1]
+    worked = []
+    monkeypatch.setattr(routes_chat, "handle_request", lambda s, subject, req, **k: worked.append(
+        (req.message, req.department)) or RMResult("ok", department="researcher", reply="Signed in."))
+    monkeypatch.setattr(guards, "triage", lambda *a, **k: pytest.fail("a form's note is not sorted"))
+    bot.carry_on("u1", "[login entered]", "researcher")
+    assert worked == [("[login entered]", "researcher")] and _texts(sent)[-1] == "Signed in."

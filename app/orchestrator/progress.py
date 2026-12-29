@@ -43,6 +43,7 @@ TOOL_STEPS = {
     "show_person": "Sending you a screenshot",
     "ask_person_for_code": "Asking you for {what}",
     "ask_person_for_card": "Asking you for the card",
+    "ask_person_for_login": "Getting the login for this site",
     "show_payment_qr": "Sending you the UPI QR code",
     "browser_open": "Opening {url}",
     "browser_read": "Reading the page",

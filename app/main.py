@@ -25,6 +25,7 @@ from app.api import (
     routes_chat,
     routes_dashboard,
     routes_devices,
+    routes_login,
     routes_me,
     routes_ops,
     routes_request,
@@ -123,6 +124,8 @@ app.include_router(routes_templates.router)
 app.include_router(routes_browser.router)
 app.include_router(routes_card.router)
 app.include_router(routes_card.company_router)
+app.include_router(routes_login.router)
+app.include_router(routes_login.department_router)
 app.include_router(routes_devices.router)
 app.include_router(routes_scouts.router)
 app.include_router(routes_voice.router)

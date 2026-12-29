@@ -50,7 +50,7 @@ LOOKUP_TOOLS = (
 RATING_TOOLS = ("gadget_ratings",)
 BROWSE_TOOLS = (
     "browser_open", "browser_read", "browser_click", "browser_type", "browser_select",
-    "browser_scroll", "browser_back", "ask_person_to_browse",
+    "browser_scroll", "browser_back", "ask_person_to_browse", "ask_person_for_login",
 )
 # Sharing with another person on the platform (app/sharing.py): a note and files, delivered as a
 # notification and under Files > Shared with me. Not an approval request (owner, 2026-11-05).
