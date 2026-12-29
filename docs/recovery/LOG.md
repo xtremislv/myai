@@ -153,7 +153,7 @@ field is subscribed), link the admin's number first (approval buttons go to link
 - Branch `whatsapp-queue` (owner's request; live since 16:45, gateway restarted, no migration): WhatsApp messages sent while one is being answered wait in line
   (up to 10) instead of "send this again". Messages written before a Pay, work-or-private, code or screenshot question stay
   on hold until the person answers it. In memory only: a restart loses them and the person is asked to send them again.
-- Branch `login-link` (owner's request; not live yet): signing in to sites through a secure login form, by link on WhatsApp.
+- Branch `login-link` (owner's request; live since 16:52, gateway restarted): signing in to sites through a secure login form, by link on WhatsApp.
   Personal logins go to the person's saved details (one tap each time), work logins to the department's own vault (typed in
   with no tap, except in inbox tasks). No migration. Also: after the company card form on WhatsApp the note now goes on as Accounts'
   work instead of being sorted again. Tests 1056 passed, 14 skipped, lint clean; the form and the typing tried in real
