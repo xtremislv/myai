@@ -64,6 +64,7 @@ class ScoutOut(BaseModel):
     counts: dict[str, int]
     file: str
     can_edit: bool
+    problem: str = ""  # why it can't find anything yet (e.g. Instagram isn't connected)
     muted: bool = False  # the caller muted this scout's notifications
     runs: list[RunOut] = []
 
@@ -96,6 +97,7 @@ def _out(session: Session, subject: Subject, row: Scout, runs: int = 0) -> Scout
     return ScoutOut(
         id=row.id, name=row.name, department=row.department, enabled=row.enabled,
         settings={k: v for k, v in scouts.clean_settings(row.settings).items()},
+        problem=scouts.reels_blocked(scouts.clean_settings(row.settings)),
         running=row.running_since is not None, last_run_at=row.last_run_at,
         next_run_at=row.next_run_at if row.enabled else None, counts=counts,
         file=key_for(scouts.report_path(row), row.department),

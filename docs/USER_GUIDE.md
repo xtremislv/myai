@@ -102,6 +102,14 @@ Response: `{"outcome":"ok","department":"logistics","reply":"…"}`.
 Outcomes: `ok`, `error`, `denied_auth` (403), `denied_quota` (429), `pending_approval` (`approval_id`),
 `forwarded` (order/bill/service → `task_id` in the accounts inbox), `flagged_nsfw` (`report_id`).
 
+### Scouts from Instagram reels
+
+A scout can find products in two ways (Scouts > Settings > How it finds products). With **Instagram reels** it watches
+the channels you list, takes their reels over the view count and age you set (a million views and 180 days to start
+with), works out the product from the caption, finds it online and keeps it only if it is available in India. Each reel
+is looked at once, most viewed first. A reel whose caption doesn't give the product away is skipped and named in
+the round's notes.
+
 ### The chat box (`POST /v1/chat`)
 
 Each message is sorted by the AI. If it is unsure, the message stays private. If it looks like work, you are asked

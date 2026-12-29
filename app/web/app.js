@@ -3567,6 +3567,7 @@ function scoutStatus(scout, refresh, error) {
       h("div", null, h("strong", null, scout.running ? "running" : scout.next_run_at ? untilText(scout.next_run_at) : "paused"),
         h("span", { class: "small muted" }, "Next round")),
     ),
+    scout.problem && h("p", { class: "notice error" }, `Not working yet: ${scout.problem}.`),
     scout.running && h("p", { class: "notice" }, "A round is running in the background. You'll get a notification when it "
       + "finds something; press Refresh to see it here."),
     h("p", { class: "small muted" }, "Report file (department files): ", h("span", { class: "mono" }, scout.file)),
@@ -3675,6 +3676,11 @@ function scoutSettings(scout, refresh, error) {
   const skipCovered = h("input", { type: "checkbox", checked: st.skip_covered ?? true });
   const ownChannels = h("input", { value: (st.own_channels || ["ours"]).join(", "), maxLength: 600, placeholder: "ours (TechWiser and GadgetWiser), or @handles" });
   const competitors = h("textarea", { rows: 3, maxLength: 2400, placeholder: "One per line: @handle, channel link or name" }, (st.competitor_channels || []).join("\n"));
+  const method = h("select", null,
+    h("option", { value: "search", selected: st.method !== "reels" }, "Searching YouTube, Reddit, stores and the web"),
+    h("option", { value: "reels", selected: st.method === "reels" }, "Instagram reels of the channels below"));
+  const instagram = h("textarea", { rows: 4, maxLength: 2400, placeholder: "One per line: @username or profile link" },
+    (st.instagram_channels || []).map((n) => `@${n}`).join("\n"));
   const hitViews = num(st.hit_views ?? 1000000, 0, 10000000000, 100000);
   const hitAge = num(st.hit_age_days ?? 180, 0, 3650);
   const hitsPer = num(st.hits_per_round ?? 1, 0, 5);
@@ -3717,6 +3723,7 @@ function scoutSettings(scout, refresh, error) {
         criteria, pass_rule: rule.value, min_met: Number(minMet.value), threshold: Number(threshold.value), interval_minutes: Number(interval.value),
         per_round: Number(perRound.value), daily_lookups: Number(daily.value), ideas_per_round: Number(ideasPer.value),
         fresh_ideas: Number(fresh.value), require_video: video.checked, no_video_score: Number(noVideoScore.value), notify: notify.checked,
+        method: method.value, instagram_channels: instagram.value.split("\n"),
         skip_covered: skipCovered.checked, own_channels: ownChannels.value.split(","), competitor_channels: competitors.value.split("\n"),
         hit_views: Number(hitViews.value), hit_age_days: Number(hitAge.value), hits_per_round: Number(hitsPer.value),
         sources: sources.filter(([, box]) => box.checked).map(([id]) => id), avoid: avoid.value,
@@ -3762,6 +3769,12 @@ function scoutSettings(scout, refresh, error) {
     ),
     h("p", { class: "small muted" }, "Each judged product uses one YouTube search (100 of the 10,000 daily API units, "
       + "shared by all scouts and chat), so keep the scouts' lookups per day together under about 70."),
+    h("h3", null, "How it finds products"),
+    h("label", null, "Products come from", method),
+    h("label", null, "Instagram channels (business or creator accounts)", instagram),
+    h("p", { class: "small muted" }, "With Instagram reels, each round takes the most viewed reels not looked at yet that pass the views "
+      + "and age set under \"competitors\" below, works out the product from the caption, finds it online and checks where it's sold. "
+      + "The search settings are then not used, and \"Products judged per round\" is the number of reels per round."),
     h("h3", null, "Where and what to search"),
     h("div", { class: "row wrap" }, sources.map(([, box, label]) => h("label", { class: "check" }, box, label))),
     h("div", { class: "row wrap" },
@@ -3770,10 +3783,10 @@ function scoutSettings(scout, refresh, error) {
     ),
     h("label", null, "Search ideas (one per line, used in turn)", ideas),
     h("label", null, "Leave out", avoid),
-    h("h3", null, "Our coverage and competitors (YouTube)"),
+    h("h3", null, "Our coverage and competitors"),
     h("label", { class: "check" }, skipCovered, "Skip products our channels already showed"),
     h("label", null, "Our channels", ownChannels),
-    h("label", null, "Competitor channels", competitors),
+    h("label", null, "Competitor channels (YouTube)", competitors),
     h("div", { class: "row wrap" },
       h("label", null, "A competitor hit has at least (views)", hitViews),
       h("label", null, "and is older than (days)", hitAge),
@@ -3781,7 +3794,7 @@ function scoutSettings(scout, refresh, error) {
     ),
     h("p", { class: "small muted" }, "Each round takes the next competitor hit, names its product and searches for better or similar ones; "
       + "finds that came from a hit say so. Channel uploads are read through the YouTube API once a day (a few units). "
-      + "Instagram can't be read from the server, so coverage means our YouTube videos, Shorts included."),
+      + "Coverage means our YouTube videos, Shorts included."),
     h("h3", null, "Reference video and notifications"),
     h("label", { class: "check" }, video, "Only keep finds with a reference video"),
     h("label", { class: "narrow" }, "Without a video, a find needs a score of (when the box above is off)", noVideoScore),

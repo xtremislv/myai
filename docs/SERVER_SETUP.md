@@ -412,6 +412,21 @@ Credentials page, owner 2026-12-18; Google Cloud console: enable "YouTube Data A
 The company's own channels are `YOUTUBE_OWN_CHANNELS` in `.env` (`<channel id>=<name>,...`). Without a key the
 agents read YouTube's search page instead (titles and views, links via `scrape_page`).
 
+### Instagram (scouts that work from reels)
+
+`app/browsing/instagram.py` reads other channels' public reels (caption, date, link, views) through Meta's Business
+Discovery API. The website itself sends the server to a login page, and we don't work around that. Once, in Meta:
+
+1. The company's Instagram account must be a **business or creator** account, linked to a Facebook Page.
+2. In the Meta app (developers.facebook.com; the one used for WhatsApp can do), add the Instagram product with Facebook Login.
+3. Make an access token for someone who manages that Page (a system user's token in Business settings doesn't
+   expire; a person's lasts about 60 days) with `instagram_basic`, `instagram_manage_insights`, `pages_read_engagement`,
+   and `ads_read` if the Page role comes from Business Manager.
+4. Get the account's id: `GET /me/accounts?fields=instagram_business_account` in the Graph API Explorer (a number like `17841...`).
+5. Put both in `.env` as `INSTAGRAM_TOKEN` and `INSTAGRAM_USER_ID`, then restart the gateway and the scheduler.
+
+Only business and creator accounts can be read, not personal or age-restricted ones. The video isn't read, only its caption.
+
 ### Voice input
 
 The chat box's mic (website and Android) is transcribed on this machine by `scripts/stt_server.py` (Whisper

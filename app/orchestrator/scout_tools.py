@@ -111,6 +111,11 @@ def scout_info(state: dict[str, Any], scout: str = "") -> str:
             f"Scout: {row.name} ({'searching now' if row.running_since else 'active' if row.enabled else 'paused'})",
             f"Brief: {st['brief'] or '(none)'}",
             f"Market: {st['market'] or 'anywhere'}; import sites: {', '.join(st['import_sites']) or 'none'}",
+            ("Finds products from: Instagram reels of "
+             + (", ".join("@" + n for n in st["instagram_channels"]) or "(no channels yet)")
+             + f" with {st['hit_views']:,}+ views, older than {st['hit_age_days']} days" if st["method"] == "reels"
+             else "Finds products from: searches (method \"reels\" + instagram_channels uses Instagram reels instead)"),
+            *([f"NOT WORKING YET: {why}"] if (why := scouts.reels_blocked(st)) else []),
             f"Pass rule: {_rule(st)}",
             f"Budget: {_budget(st)}",
             f"Reference video: {video}",

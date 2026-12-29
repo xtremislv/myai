@@ -80,7 +80,7 @@ PROTECTED_PREFIXES = ("system/", "mail/", "browser/")
 
 
 # Service credentials live in the server's .env since 2026-12-18 (owner): a copy here would be ignored and confusing.
-IN_ENV = ("whatsapp/", "oauth/", "youtube/", "gadget-rating/")
+IN_ENV = ("whatsapp/", "oauth/", "youtube/", "gadget-rating/", "instagram/")
 
 
 def _not_protected(name: str) -> None:
@@ -88,7 +88,7 @@ def _not_protected(name: str) -> None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "that credential is managed by the system or by its owner")
     if name.startswith(IN_ENV):
         raise HTTPException(status.HTTP_403_FORBIDDEN,
-                            "WhatsApp, Google/Microsoft sign-in, YouTube and Gadget Rating are set on the server, not here")
+                            "WhatsApp, Google/Microsoft sign-in, YouTube, Instagram and Gadget Rating are set on the server, not here")
 
 
 @router.get("/secrets")

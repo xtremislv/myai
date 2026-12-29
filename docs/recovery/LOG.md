@@ -133,3 +133,7 @@ field is subscribed), link the admin's number first (approval buttons go to link
 - Two tests failed near a month's end (budget projection): they now run on a fixed date.
 - Checked: full suite, Postgres tests on a throwaway Postgres, races (vault key, WhatsApp files, card carry-on, slots)
   with 8 threads on real Postgres and Redis. Not tried: a real payment page, WhatsApp delivery, the live site.
+- 15:10 The owner had the scout "TechWiser Instagram" renamed to "GadgetWiser Scout" (name only: settings, finds and
+  schedule kept; its file is now `Scout/GadgetWiser Scout.xlsx`, the old file is left in place).
+- Branch `instagram-scout` (not live yet): scouts with method "reels". The website sends this server to a login page,
+  so reels are read through Meta's Business Discovery API; tested with made-up answers only, there is no token yet.
