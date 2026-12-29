@@ -18,6 +18,7 @@ main                 6ee1b2e  first commit (the original Docker-based platform)
                              └─ gadget-ratings  (the assistant reads the team's Gadget Rating catalogue)
                                  └─ audit-fixes  (fixes for the 2026-12-29 security and bug audit)
                                      └─ shorts-scout  (scouts from competitors' YouTube Shorts, with the matching reel)
+                                         └─ whatsapp-queue  (WhatsApp messages sent during an answer wait in line)
 ```
 
 `android-app` contains all of `server-native-setup` (merged in on 2026-11-10), so folding it back is a
@@ -36,6 +37,7 @@ fast-forward as long as nothing new lands on `server-native-setup` first.
 | `gadget-ratings` | `payments` @ 0c6b8f0 | Tool `gadget_ratings`: the team's Gadget Rating catalogue and scores, read-only | Live from 2026-12-24 to 2026-12-29 |
 | `audit-fixes` | `gadget-ratings` @ 8e808d0 | Fixes for the audit of 2026-12-29 (`tests/test_audit_fixes.py`, `docs/recovery/LOG.md`) | Live 2026-12-29 (14:53 to 15:52) |
 | `shorts-scout` | `audit-fixes` @ 96f9d4b | Scouts from competitors' YouTube Shorts that ask for the matching Instagram reel; competitor fix | **Live checkout since 2026-12-29 15:52** |
+| `whatsapp-queue` | `shorts-scout` @ fc24fbb | WhatsApp: messages sent while one is being answered wait in line (`app/whatsapp/lanes.py`) | Not live yet |
 | `instagram-scout` | `audit-fixes` @ 96f9d4b | The same through Meta's Instagram API; the owner doesn't want the API for now | Parked, not for merging |
 | `whatsapp-bot` | `claude-api-migration` @ cdcd0e6 | The assistant on WhatsApp (Cloud API): `docs/WHATSAPP.md` | New 2026-11-17 |
 

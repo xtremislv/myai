@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 from app import sortask
 from app.acl.models import Subject
 from app.db.session import SessionLocal, User
-from app.whatsapp import cloud, links
+from app.whatsapp import cloud, lanes, links
 from app.whatsapp import format as fmt
 from app.whatsapp import scouts as wa_scouts
 
@@ -46,7 +46,8 @@ STRANGER_SECONDS = 6 * 3600
 
 HELP = ("This is TW-ai, the company assistant. Ask anything: research, products and prices, reminders, "
         "work requests for your departments.\n\n"
-        "Commands:\n/reset - start a new conversation\n"
+        "Send more while I'm working: your messages wait in line and are answered in order.\n\n"
+        "Commands:\n/reset - start a new conversation (drops the messages in line)\n"
         "scout <Instagram reel link> <product> - add a reel to a scout's find (Research team)\n/page - the link to your result page\n"
         "/mute - stop notifications here\n/unmute - turn them back on\n/help - this message\n\n"
         "You can read and summarize your mail here; sending mail, your own files and saved details stay in the app.")
@@ -69,6 +70,7 @@ SORT_EXCERPT = 300
 HELD_SECONDS = 3600  # pictures wait for that answer in this process's memory only
 PAY_RE = re.compile(r"pay:([0-9a-f]{16}):([yn])")
 PAY_SECONDS = 15 * 60
+PAY_BUSY = "Still working on your last message: nothing was clicked. Tap again once I've answered."
 PAY_TEXT = 700  # longer details go in a message of their own above the buttons
 VOICE_MAX = 12 * 1024 * 1024  # as the app's voice input (routes_voice.MAX_BYTES)
 DOC_MAX = 20 * 1024 * 1024
@@ -140,7 +142,7 @@ def handle_payload(payload: dict[str, Any]) -> int:
 # Messages taken on and not answered yet: Meta was told "received", so it won't send them again. Kept in Redis as
 # message id -> the sender's number (never the text), for report_interrupted after a restart.
 WAITING = "wa:waiting"
-RESTARTED = "I was restarted before I finished your last message. Please send it again."
+RESTARTED = "I was restarted before I finished. Please send again whatever I haven't answered."
 
 
 def _waiting(message: dict, on: bool) -> None:
@@ -160,8 +162,9 @@ def _waiting(message: dict, on: bool) -> None:
 
 def _received(message: dict) -> None:
     """handle_message, and an answer also when it fails before getting anywhere (the database down, say)."""
+    in_line = False
     try:
-        handle_message(message)
+        in_line = handle_message(message)
     except Exception as e:  # noqa: BLE001 - the type only: the text could quote the message
         logger.error("whatsapp message failed: %s", type(e).__name__)
         with SessionLocal() as session:
@@ -170,7 +173,8 @@ def _received(message: dict) -> None:
         if cfg is not None and known:
             _send(cfg, message["from"], FAILED)
     finally:
-        _waiting(message, False)
+        if not in_line:  # else _next does it, once it has run
+            _waiting(message, False)
 
 
 def report_interrupted() -> int:
@@ -212,45 +216,47 @@ def _text_of(message: dict) -> tuple[str, str]:
     return "", ""
 
 
-def handle_message(message: dict, *, runner=None) -> None:
+def handle_message(message: dict, *, runner=None) -> bool:
+    """True if the message now waits in line (lanes.py), False when it is dealt with."""
+    arrived = time.monotonic()
     phone = message["from"]
     text, button = _text_of(message)
     with SessionLocal() as session:
         cfg = cloud.config(session)
         if cfg is None or (message.get("phone_id") and message["phone_id"] != cfg.phone_id):
-            return
+            return False
         link = links.by_phone(session, phone)
         if link is None:
             _stranger(session, cfg, phone, text)
-            return
+            return False
         user = session.get(User, link.user_id)
         if user is None or user.disabled:
-            return
+            return False
         links.touch(session, link)
         cloud.mark_read(cfg, message["id"])
         pay, sort = button.startswith(PAY_BUTTON), SORT_RE.fullmatch(button)
         if button and not pay and not sort and not button.startswith(ASK_BUTTON):
             _button(session, cfg, phone, user, button)
-            return
+            return False
         if pay or sort:
             user_id, thread = user.id, links.thread_id(link)
         else:
             got = _prepare(session, cfg, phone, link, user, message, text)
             if got is None:
-                return
+                return False
             user_id, thread, text, heard, images, seen = got
     if pay:  # outside the database session: going on after Pay can take minutes
         answer_pay(cfg, user_id, thread, phone, button)
-        return
+        return False
     if sort:
-        answer(cfg, user_id, thread, phone, "", runner=runner,
-               sort=(sort.group(1), "work" if sort.group(2) == "w" else "private"))
-        return
+        return answer(cfg, user_id, thread, phone, "", runner=runner, message=message, arrived=arrived,
+                      sort=(sort.group(1), "work" if sort.group(2) == "w" else "private"))
     if message.get("type") == "text" and (reel := wa_scouts.parse(text)) and wa_scouts.handle(
             user_id, *reel, lambda reply: _send(cfg, phone, reply)):
         sortask.drop(user_id, thread)
-        return
-    answer(cfg, user_id, thread, phone, text.strip(), runner=runner, heard=heard, images=images, seen=seen)
+        return False
+    return answer(cfg, user_id, thread, phone, text.strip(), runner=runner, heard=heard, images=images, seen=seen,
+                  message=message, arrived=arrived)
 
 
 def _prepare(session: Session, cfg: cloud.Config, phone: str, link, user: User, message: dict, text: str):
@@ -321,6 +327,7 @@ def ask_code(user_id: str, ref: int, what: str, site: str, scope: str) -> str:
     if not _send(cfg, phone, CODE_ASK.format(what=what[:1].upper() + what[1:], site=site)):
         codes.cancel(user_id)
         return "ERROR: the message couldn't be sent on WhatsApp."
+    lanes.asked(user_id)
     return "Sent"
 
 
@@ -441,6 +448,10 @@ def _ask_to_pay(cfg: cloud.Config, user_id: str, thread: str, phone: str, confir
 def answer_pay(cfg: cloud.Config, user_id: str, thread: str, phone: str, button: str, *, runner=None) -> None:
     from app.orchestrator.context import channel, dashboards, shown_on_whatsapp
 
+    lane, _ = lanes.claim(user_id, thread)
+    if not lane:  # a tap on Pay never waits in line: what it was for may change meanwhile
+        _send(cfg, phone, PAY_BUSY)
+        return
     tokens = [(var, var.set(value)) for var, value in ((channel, "whatsapp"), (dashboards, None),
                                                        (shown_on_whatsapp, []))]
     try:
@@ -448,6 +459,7 @@ def answer_pay(cfg: cloud.Config, user_id: str, thread: str, phone: str, button:
     finally:
         for var, token in reversed(tokens):
             var.reset(token)
+        _go_on(cfg, user_id, thread, phone, lane)
 
 
 def _answer_pay(cfg: cloud.Config, user_id: str, thread: str, phone: str, button: str, *, runner=None) -> None:
@@ -463,6 +475,7 @@ def _answer_pay(cfg: cloud.Config, user_id: str, thread: str, phone: str, button
     ask = json.loads(raw) if raw else None
     if ask is None or ask["user"] != user_id or ask["thread"] != thread:
         _send(cfg, phone, "That button has expired or was already used. Ask me to carry on and I'll show it again.")
+        lanes.asked(user_id)  # a newer Pay question may still wait: the line stays on hold
         return
     approve = match.group(2) == "y"
     subject, key = _subject_and_key(user_id)
@@ -476,7 +489,7 @@ def _answer_pay(cfg: cloud.Config, user_id: str, thread: str, phone: str, button
     try:
         running = inflight.start(user_id, thread, "", "confirm")
     except inflight.Busy:
-        _send(cfg, phone, "Still working on your last message: nothing was clicked. Tap again once I've answered.")
+        _send(cfg, phone, PAY_BUSY)
         shortstore.put(f"wa:pay:{match.group(1)}", raw, PAY_SECONDS)
         return
     made: list = []
@@ -486,6 +499,7 @@ def _answer_pay(cfg: cloud.Config, user_id: str, thread: str, phone: str, button
         with routes_chat._private_slot(subject) as free:
             if not free:
                 _send(cfg, phone, routes_chat.BUSY_MESSAGE)
+                lanes.asked(user_id)
                 shortstore.put(f"wa:pay:{match.group(1)}", raw, PAY_SECONDS)
                 ok = True
                 return
@@ -508,8 +522,11 @@ def _answer_pay(cfg: cloud.Config, user_id: str, thread: str, phone: str, button
         inflight.finish(running, ok)
     if _wants_pay(out):
         _ask_to_pay(cfg, user_id, thread, phone, out.confirm)
+        lanes.asked(user_id)
         return
     deliver(cfg, user_id, phone, _reply_text(out), list(out.dashboards or made))
+    if out.outcome == "confirm":
+        lanes.asked(user_id)
 
 
 # ---- card payments (app/cardform.py): the card goes in on TW-ai's own page, never through WhatsApp ----
@@ -534,6 +551,7 @@ def send_card_link(user_id: str, token: str, site: str) -> str:
         phone = link.phone
     if not _send(cfg, phone, CARD_LINK.format(site=site, url=f"{base}/ui/#card={token}")):
         return "ERROR: the message couldn't be sent on WhatsApp."
+    lanes.asked(user_id)
     return "Sent"
 
 
@@ -672,9 +690,10 @@ def _stranger(session: Session, cfg: cloud.Config, phone: str, text: str) -> Non
 def _command(session: Session, cfg: cloud.Config, phone: str, link, user: User, text: str) -> bool:
     cmd = text.strip().lower()
     if cmd in ("/reset", "/new"):
+        dropped = _drop_line(user.id, links.thread_id(link))
         link.thread_version += 1
         links.clear_files(session, link)
-        _send(cfg, phone, "New conversation started.")
+        _send(cfg, phone, "New conversation started." + (f" Dropped from the line: {dropped}." if dropped else ""))
     elif cmd in ("/help", "help", "/start"):
         _send(cfg, phone, HELP)
     elif cmd == "/page":
@@ -695,21 +714,92 @@ def _command(session: Session, cfg: cloud.Config, phone: str, link, user: User, 
     return True
 
 
+# ---- messages sent while one is being answered (lanes.py) ----
+IN_LINE = "Got it. I'll answer this as soon as I've finished your last message."
+IN_LINE_AT = "Got it. This is number {place} in line."
+LINE_FULL = "You already have {n} messages waiting. Send this one again once I've answered some."
+ON_HOLD = "Waiting for your answer above. After that (or after any other message) I'll go on with:\n{messages}"
+HOLD_EXCERPT = 80
+
+
 def answer(cfg: cloud.Config, user_id: str, thread: str, phone: str, text: str, *, runner=None, heard: str = "",
-           images: list | None = None, seen: str = "", sort: tuple[str, str] | None = None) -> None:
-    """Triage and run one message like the app's chat box does, then reply. `images`: pictures the model looks at
-    on this turn (a photo, or a video's frames); `seen`: the words spoken in that video; `sort`: (question, "work" or
-    "private"), the tap that answers _ask_sort. The WhatsApp context
-    (channel, dashboards, what show_person sent) is this turn's only: put back afterwards."""
+           images: list | None = None, seen: str = "", sort: tuple[str, str] | None = None,
+           message: dict | None = None, arrived: float | None = None) -> bool:
+    """Answer one message now, or put it in line while another is being answered (True). `images`: pictures the model
+    looks at on this turn (a photo, or a video's frames); `seen`: the words spoken in that video; `sort`: (question,
+    "work" or "private"), the tap that answers _ask_sort; `message`: as it came from Meta; `arrived`: when
+    (time.monotonic)."""
+    work = {"text": text, "runner": runner, "heard": heard, "images": images, "seen": seen, "sort": sort}
+    item = lanes.Item({"cfg": cfg, "phone": phone, "message": message, "turn": work},
+                      time.monotonic() if arrived is None else arrived)
+    lane, place = lanes.claim(user_id, thread, item)
+    if place:
+        _send(cfg, phone, IN_LINE if place == 1 else IN_LINE_AT.format(place=place))
+        return True
+    if not lane:
+        _send(cfg, phone, LINE_FULL.format(n=lanes.MAX_WAITING))
+        return False
+    _turn(cfg, user_id, thread, phone, lane, work)
+    return False
+
+
+def _turn(cfg: cloud.Config, user_id: str, thread: str, phone: str, lane: str, work: dict) -> None:
+    """Triage and run one message like the app's chat box does, reply, then go on with the next in line. The WhatsApp
+    context (channel, dashboards, what show_person sent) is this turn's only: put back afterwards."""
     from app.orchestrator.context import channel, dashboards, shown_on_whatsapp
 
     tokens = [(var, var.set(value)) for var, value in ((channel, "whatsapp"), (dashboards, None),
                                                        (shown_on_whatsapp, []))]
     try:
-        _answer(cfg, user_id, thread, phone, text, runner=runner, heard=heard, images=images, seen=seen, sort=sort)
+        _answer(cfg, user_id, thread, phone, **work)
     finally:
         for var, token in reversed(tokens):
             var.reset(token)
+        _go_on(cfg, user_id, thread, phone, lane)
+
+
+def _go_on(cfg: cloud.Config, user_id: str, thread: str, phone: str, lane: str) -> None:
+    lane, item, held = lanes.release(user_id, thread, lane)
+    if item is not None:
+        _submit(_next, user_id, thread, lane, item)
+    elif held:
+        said = [" ".join(i.work["turn"]["text"].split()) or "your tap on a button" for i in held]
+        _send(cfg, phone, ON_HOLD.format(messages="\n".join(
+            f"- {t[:HOLD_EXCERPT]}{'…' if len(t) > HOLD_EXCERPT else ''}" for t in said)))
+
+
+def _next(user_id: str, thread: str, lane: str, item: lanes.Item) -> None:
+    """Run a message that waited, if the person still has this conversation on this number."""
+    cfg, phone, message = item.work["cfg"], item.work["phone"], item.work["message"]
+    started = False
+    try:
+        with SessionLocal() as session:
+            user, link = session.get(User, user_id), links.get(session, user_id)
+            allowed = (user is not None and not user.disabled and link is not None and link.phone == phone
+                       and links.thread_id(link) == thread)
+        if not allowed:
+            _drop_line(user_id, thread)
+            return
+        if message:
+            cloud.mark_read(cfg, message["id"])  # "typing..." again
+        started = True
+        _turn(cfg, user_id, thread, phone, lane, item.work["turn"])
+    except Exception as e:  # noqa: BLE001 - the type only: the text could quote the message
+        logger.error("whatsapp message in line failed: %s", type(e).__name__)
+        _send(cfg, phone, FAILED)
+    finally:
+        if message:
+            _waiting(message, False)
+        if not started:  # _turn hands the lane over itself
+            _go_on(cfg, user_id, thread, phone, lane)
+
+
+def _drop_line(user_id: str, thread: str) -> int:
+    dropped = lanes.drop(user_id, thread)
+    for item in dropped:
+        if item.work["message"]:
+            _waiting(item.work["message"], False)
+    return len(dropped)
 
 
 def _answer(cfg: cloud.Config, user_id: str, thread: str, phone: str, text: str, *, runner=None, heard: str = "",
@@ -747,8 +837,10 @@ def _answer(cfg: cloud.Config, user_id: str, thread: str, phone: str, text: str,
             with routes_chat._private_slot(subject) as free:
                 if not free:
                     first.undo(subject, thread, key)
-                    if first.question is not None and images:
-                        _hold_pictures(user_id, first.question["id"], images, seen)
+                    if first.question is not None:
+                        lanes.asked(user_id)
+                        if images:
+                            _hold_pictures(user_id, first.question["id"], images, seen)
                     _send(cfg, phone, routes_chat.BUSY_MESSAGE)
                     ok = True
                     return
@@ -767,6 +859,7 @@ def _answer(cfg: cloud.Config, user_id: str, thread: str, phone: str, text: str,
         ok = True
     except HTTPException as e:  # the question was answered already, or a new message replaced it
         _send(cfg, phone, str(e.detail))
+        lanes.asked(user_id)  # the newer question, if any, still waits
         ok = True
         return
     except Exception as e:  # noqa: BLE001 - the type only: the text could quote the message
@@ -777,14 +870,18 @@ def _answer(cfg: cloud.Config, user_id: str, thread: str, phone: str, text: str,
         inflight.finish(running, ok)
     if _wants_pay(out):
         _ask_to_pay(cfg, user_id, thread, phone, out.confirm)
+        lanes.asked(user_id)
         return
     if out.confirm is not None and out.confirm.tool == routes_chat.SORT_QUESTION:
         if images:
             _hold_pictures(user_id, out.confirm.question, images, seen)
         _ask_sort(cfg, phone, out.confirm)
+        lanes.asked(user_id)
         return
     note = f'_Heard: "{heard[:300]}{"…" if len(heard) > 300 else ""}"_' if heard else ""
     deliver(cfg, user_id, phone, _reply_text(out), list(out.dashboards or made), note=note)
+    if out.outcome == "confirm":  # a go-ahead in the app
+        lanes.asked(user_id)
 
 
 # ---- work or private? (app/sortask.py) ----
@@ -853,6 +950,7 @@ def show(user_id: str, message: str, picture: bytes | None, choices: list[str], 
     except (cloud.CloudError, Exception) as e:  # noqa: BLE001 - the type only: never the content
         logger.warning("whatsapp show failed: %s %s", type(e).__name__, getattr(e, "code", ""))
         return "ERROR: the picture couldn't be sent on WhatsApp. Describe the page in words instead."
+    lanes.asked(user_id)
     return "Sent"
 
 

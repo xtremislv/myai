@@ -150,3 +150,6 @@ field is subscribed), link the admin's number first (approval buttons go to link
   its own (`tests/conftest.py`). Tests only: nothing in the app changed, no restart needed.
 - The scout "TechWiser Instagram" (method "shorts", its preset) was created in Research and turned on by the owner's go-ahead.
 - 16:33 Prepaid credit tracking turned on with the balance the owner gave (alerts to the admins at $10 and $5 left).
+- Branch `whatsapp-queue` (owner's request; not live yet): WhatsApp messages sent while one is being answered wait in line
+  (up to 10) instead of "send this again". Messages written before a Pay, work-or-private, code or screenshot question stay
+  on hold until the person answers it. In memory only: a restart loses them and the person is asked to send them again.

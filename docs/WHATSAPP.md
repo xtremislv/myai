@@ -12,6 +12,10 @@ which breaks WhatsApp's terms and gets numbers banned). Code: `app/whatsapp/` an
   quotas, approvals, audit). Private questions use web research, product search, YouTube, weather, reminders, data
   analysis and dashboards. One conversation per person; `/reset` starts a new one. Commands: `/help`, `/reset`,
   `/page`, `/mute`, `/unmute`.
+- **Messages in line (owner, 2026-12-29):** a message sent while another is being answered waits and is answered next, in
+  order (up to 10; `app/whatsapp/lanes.py`). Codes, commands and approvals don't wait. When an answer ends in a question
+  (Pay, work or private, a code, a card form, a screenshot), the messages written before it stay on hold until the person answers or
+  sends anything else, so they can't cancel a payment or pass for the answer. `/reset` drops them.
 - **Work or private? (owner, 2026-12-29):** a message sorted as work gets **Send as work** / **Keep private** buttons (or
   reply "work" / "private") before anything leaves the conversation (`app/sortask.py`, `bot._ask_sort`). Pictures sent
   with it wait in the gateway's memory for an hour.
@@ -126,9 +130,10 @@ Until the business is verified, Meta limits how many people the number may messa
 - Table `whatsapp_links` (migration 0014): number, link code (hash), 24-hour window, conversation version,
   notifications on/off, result page (encrypted) and its token hash.
 - The webhook answers at once and checks Meta's signature on every call (Meta retries anything slow, which would
-  run the agent again); messages run in a small pool in the gateway (`bot.EXECUTOR`, 4 at a time), one at a time per
-  conversation; Meta's retries (up to 7 days) are skipped by message id (Redis, 8 days). Each message gets a read receipt and
-  "typing..." at once. A message is marked seen when queued, so a gateway restart mid-answer loses that answer.
+  run the agent again); messages run in a small pool in the gateway (`bot.EXECUTOR`, 8 at a time), one at a time per
+  conversation (the rest wait in `lanes.py`, in memory only: message text never goes to Redis); Meta's retries (up to 7 days) are skipped by message id (Redis, 8 days). Each message gets a read receipt and
+  "typing..." at once. A message is marked seen when queued, so a gateway restart loses the answer being
+  written and the messages in line; the bot then asks the person to send them again (`bot.report_interrupted`).
 - The allowlist is the linked numbers: the first thing a queued message meets, before any model call. An unlinked
   number can only send a `LINK` code or get the "not linked" reply (once per 6 hours); it never reaches the model.
 - Media: Meta sends a media id; `cloud.download_media` looks up its short-lived URL with the token and downloads
