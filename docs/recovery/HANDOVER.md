@@ -28,7 +28,9 @@ Read this first after the 2026-12-17 rebuild. Then `docs/recovery/LOG.md` (what 
 
 - Branch **`audit-fixes`** (2026-12-29, not live yet): fixes for an audit of 15 security findings and 33 bugs (LOG
   2026-12-29). To go live: check it out in `/root/myai` and restart the gateway and the scheduler (not during a scout
-  round). No migration, no new packages. Left for the owner: undoing a personal message that was sorted as work (S6).
+  round). No migration, no new packages. Includes "Send as work / Keep private" before
+  any chat message becomes work, in the app and on WhatsApp (S6, owner's choice).
+  The shelved Android app doesn't know this question: its buttons fail there, but typing "work" or "private" works.
 
 ## Start here next session (left by the owner on 2026-12-18 evening)
 1. **Rotate keys** (owner): the YouTube key (it was in the logs), plus the GitHub token, Anthropic key and tunnel

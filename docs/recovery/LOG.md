@@ -117,8 +117,8 @@ field is subscribed), link the admin's number first (approval buttons go to link
   Checked against the real service (24 gadgets, 10 unrated). Tests 938 passed, 13 skipped, lint clean.
 
 ## 2026-12-29
-- Audit of 15 security findings and 33 bugs (pasted by the owner): all checked against the code; all are real, S6 is
-  partly by design and left for the owner. Branch `audit-fixes`, **not live yet**. What changed for people:
+- Audit of 15 security findings and 33 bugs (pasted by the owner): all checked against the code; all are real, S6 was
+  partly by design; the owner chose a confirmation. Branch `audit-fixes`, **not live yet**. What changed for people:
   - The person who sends Accounts an order sees "handled", not the assistant's answer (it could hold Accounts' data);
     the member who processed it writes to them from the inbox. The run is told the request comes from outside.
   - A company payment needs another Accounts member than the one who raised it, once Accounts has two active members.
@@ -126,6 +126,8 @@ field is subscribed), link the admin's number first (approval buttons go to link
   - After a restart, interrupted approvals, inbox tasks and WhatsApp messages are reported to the people, never re-run.
   - Files: old versions and the trash no longer fill the 500 MB (they have a limit of their own, 1.5 GB in all).
   - Sites are told apart with the Public Suffix List (`app/browsing/sites.py`); saved details are typed on https only.
+  - A chat message sorted as work waits for "Send as work" or "Keep private" (app and WhatsApp; owner's choice for S6).
+    Until then it is kept encrypted for a day and nothing is stored, logged or audited as work.
 - Limits that remain: an address may still carry up to 100 characters after private data was read (S4), and S1's run
   still has Accounts' tools (mail and payments wait for approval).
 - Two tests failed near a month's end (budget projection): they now run on a fixed date.

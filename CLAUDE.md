@@ -162,7 +162,9 @@ approvals, NSFW + order-forwarding guards), and OpenTelemetry → Prometheus/Lok
   `exc_info=True` (messages quote content). A new tool that can return private data goes in `PRIVATE_DATA_TOOLS`; one
   that returns strangers' text in `OUTSIDE_TOOLS`. A department task's `result` is for its members only. Compare sites
   with `browsing/sites.site_of`; type secrets only after `wallet.insecure` passes. Server keys are made with
-  `AESGCMVault.create`, never get-then-put. An interrupted approved action is reported, never run again.
+  `AESGCMVault.create`, never get-then-put. A chat message sorted as work is never sent on before the person taps
+  "Send as work" (`app/sortask.py`, `routes_chat._before_the_model`; app and WhatsApp); the answer names the waiting
+  question, so a client can't skip the sorting or its safety check. An interrupted approved action is reported, never run again.
 
 ## Build-now vs build-on-server
 Pure code/config is built & tested here; GPU bring-up, real model/weights, TLS/DNS, load/security testing

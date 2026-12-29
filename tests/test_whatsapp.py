@@ -16,6 +16,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.db.session import Base, User, WhatsAppLink
+from app.request_manager import guards
 from app.whatsapp import bot, cloud, links
 from app.whatsapp import format as fmt
 
@@ -846,3 +847,52 @@ def test_the_upi_qr_code_is_sent_as_a_picture(db, sent, uploads, monkeypatch):
     assert caption.startswith("Pay Rs 1,299 to Imagine Marketing by UPI") and "Never share your UPI PIN" in caption
     fake.qr = lambda key: None
     assert "no QR code is showing" in _as_whatsapp(lambda: tools.show_payment_qr(state))
+
+
+# ---- "work or private?" (owner, 2026-12-29) ----
+def _sorted_as_work(monkeypatch):
+    monkeypatch.setattr(guards, "triage_verdict", lambda *a, **k: {
+        "safety": "none", "route": "work", "department": "researcher", "action": "none", "steps": "one"})
+
+
+def _sort_buttons(sent):
+    ask = next(m for m in reversed(sent) if m.get("type") == "interactive")["interactive"]
+    return ask["body"]["text"], [b["reply"]["id"] for b in ask["action"]["buttons"]]
+
+
+def test_work_on_whatsapp_waits_for_a_tap(db, sent, monkeypatch):
+    from app.api import routes_chat
+    from app.request_manager.router import RMResult
+
+    _link(db)
+    _sorted_as_work(monkeypatch)
+    worked, ran = [], []
+    monkeypatch.setattr(routes_chat, "handle_request", lambda s, subject, req, **k: worked.append(
+        (req.message, req.department)) or RMResult("ok", department="researcher", reply="Found it."))
+    bot.handle_message(_msg("find the lab report", mid="wamid.s1"), runner=lambda *a, **k: ran.append(a))
+    text, (work, private) = _sort_buttons(sent)
+    assert "Send this to Research as work?" in text and "find the lab report" in text and not worked and not ran
+    bot.handle_message(_button_msg(work, "wamid.s2"))
+    assert worked == [("find the lab report", "researcher")] and _texts(sent)[-1] == "Found it."
+    bot.handle_message(_button_msg(work, "wamid.s3"))
+    bot.handle_message(_button_msg(private, "wamid.s4"))
+    assert len(worked) == 1 and "no longer waiting" in _texts(sent)[-1]
+
+
+@pytest.mark.parametrize("typed", [True, False])
+def test_keep_private_on_whatsapp_runs_it_privately_with_its_pictures(db, sent, monkeypatch, typed):
+    _link(db)
+    _sorted_as_work(monkeypatch)
+    ran = []
+
+    def runner(subject, text, thread, mode, department, *, chat_key, attachments=None, images=None):
+        ran.append((text, images))
+        return "Privately."
+
+    with db() as s:
+        cfg, thread = cloud.config(s), links.thread_id(links.get(s, "u1"))
+    bot.answer(cfg, "u1", thread, PHONE, "what is this rash", runner=runner, images=["PIC"])
+    _text, (_work, private) = _sort_buttons(sent)
+    assert not ran
+    bot.handle_message(_msg("private", mid="wamid.s5") if typed else _button_msg(private, "wamid.s5"), runner=runner)
+    assert ran == [("what is this rash", ["PIC"])] and _texts(sent)[-1] == "Privately."

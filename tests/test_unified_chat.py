@@ -91,10 +91,18 @@ def _sorted_as(monkeypatch, **verdict):
     return seen
 
 
-def _send(api, headers, message="hello", thread="t", **extra):
+def _ask(api, headers, message="hello", thread="t", **extra):
     response = api.client.post("/v1/chat", headers=headers, json={"message": message, "thread_id": thread, **extra})
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def _send(api, headers, message="hello", thread="t", **extra):
+    """Send a message; one sorted as work is confirmed as work, as the person's "Send as work" button does."""
+    out = _ask(api, headers, message, thread, **extra)
+    if (out["confirm"] or {}).get("tool") == "sort_message":
+        out = _ask(api, headers, "", thread, sort_as="work", question=out["confirm"]["question"], **extra)
+    return out
 
 
 def _history(api, headers, thread="t"):
@@ -411,3 +419,77 @@ def test_work_for_a_department_you_are_not_in_is_refused_not_rerouted(api, monke
     out = _send(api, LEE, "pull up the balance sheet")
     assert "account" in seen["others"] and "account" not in seen["departments"]
     assert out["route"] == "work" and out["outcome"] == "denied_auth"
+
+
+# ---- "work or private?" before anything leaves the private chat (owner, 2026-12-29) ----
+def _question(api, monkeypatch, message="my salary slip looks wrong", **verdict):
+    _sorted_as(monkeypatch, **{"route": "work", "department": "logistics", **verdict})
+    out = _ask(api, LEE, message)
+    assert out["outcome"] == "confirm" and out["route"] == "private" and out["reply"] == ""
+    return out["confirm"]
+
+
+def test_work_waits_for_the_persons_answer_and_nothing_is_stored_before_it(api, monkeypatch):
+    from app import shortstore
+
+    asked = _question(api, monkeypatch)
+    assert asked["title"] == "Send this to Logistics as work?"
+    assert _audit_count(api) == 0 and api.prompts == [] and _history(api, LEE) == []
+    assert "salary" not in str(shortstore._memory)  # kept encrypted
+    waiting = api.client.get("/v1/chat/threads/t/pending", headers=LEE).json()  # after a reload
+    assert waiting["question"] == asked["question"] and waiting["message"] == "my salary slip looks wrong"
+    assert api.client.get("/v1/chat/threads", headers=LEE).json()[0]["thread_id"] == "t"
+
+
+def test_keep_private_answers_it_privately(api, monkeypatch):
+    asked = _question(api, monkeypatch)
+    out = _ask(api, LEE, "", sort_as="private", question=asked["question"])
+    assert (out["route"], out["reply"], _audit_count(api)) == ("private", "assistant reply", 0)
+    assert [m["content"] for m in _history(api, LEE)] == ["my salary slip looks wrong", "assistant reply"]
+    assert api.client.get("/v1/chat/threads/t/pending", headers=LEE).json() is None
+
+
+@pytest.mark.parametrize("words, route", [("Work", "work"), ("keep private.", "private"), ("It's personal", "private")])
+def test_the_answer_can_be_typed(api, monkeypatch, words, route):
+    _question(api, monkeypatch)
+    out = _ask(api, LEE, words)
+    assert out["route"] == route and _history(api, LEE)[0]["content"] == "my salary slip looks wrong"
+
+
+def test_an_answer_counts_once_and_only_for_its_own_question(api, monkeypatch):
+    first = _question(api, monkeypatch, "first")
+    second = _question(api, monkeypatch, "second")  # the first went nowhere
+
+    def answer(question):
+        return api.client.post("/v1/chat", headers=LEE, json={
+            "message": "", "thread_id": "t", "sort_as": "work", "question": question}).status_code
+
+    assert answer(first["question"]) == 409 and answer(None) == 409
+    assert answer(second["question"]) == 200 and answer(second["question"]) == 409
+    assert _audit_count(api) == 1
+    assert _ask(api, LEE, "", thread="u")["outcome"] == "confirm"  # sorted again: no answer carries over
+
+
+def test_a_client_cannot_skip_the_sorting_with_an_answer(api, monkeypatch):
+    _sorted_as(monkeypatch, safety="illegal")
+    refused = api.client.post("/v1/chat", headers=LEE, json={
+        "message": "BAD", "thread_id": "t", "sort_as": "private", "question": "0" * 16})
+    assert refused.status_code == 409 and api.prompts == []
+
+
+def test_a_busy_assistant_keeps_the_question(api, monkeypatch):
+    from app.request_manager import concurrency
+
+    asked = _question(api, monkeypatch)
+
+    class Full:
+        @contextmanager
+        def slot(self, key, limit):
+            yield False
+
+    with monkeypatch.context() as m:
+        m.setattr(concurrency, "default_concurrency", lambda: Full())
+        busy = api.client.post("/v1/chat", headers=LEE, json={
+            "message": "", "thread_id": "t", "sort_as": "private", "question": asked["question"]})
+        assert busy.status_code == 429
+    assert _ask(api, LEE, "", sort_as="private", question=asked["question"])["reply"] == "assistant reply"

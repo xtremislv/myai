@@ -23,7 +23,7 @@ import uuid
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from typing import Literal
+from typing import Literal, NamedTuple
 from urllib.parse import quote
 
 from cryptography.exceptions import InvalidTag
@@ -32,6 +32,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app import sortask
 from app.acl.models import Subject
 from app.api.deps import chat_key, current_subject
 from app.config import get_settings
@@ -80,6 +81,9 @@ class ChatIn(BaseModel):
     # "auto" lets triage decide. "single" = one agent loop; "team" = planner -> researcher -> writer;
     # "agents" = a supervisor handing tasks to specialists (research, browser, mail, booking...).
     mode: Literal["auto", "single", "team", "agents"] = "auto"
+    # The answer to "work or private?" (app/sortask.py) and the question it answers; the message is the one kept there.
+    sort_as: Literal["work", "private"] | None = None
+    question: str | None = Field(default=None, max_length=32)
 
 
 TASK_NOTES = {
@@ -97,6 +101,9 @@ class ConfirmOut(BaseModel):
     title: str
     details: dict[str, str]
     purchase: bool = False  # an order or payment: the card asks "personal or work?"
+    # tool SORT_QUESTION: a message sorted as work, waiting for "work" or "private" (answered with ChatIn.sort_as)
+    question: str | None = None
+    message: str = ""
 
 
 class ConfirmIn(BaseModel):
@@ -219,12 +226,50 @@ def _remember_thread(session: Session, key: bytes, owner_id: str, thread_id: str
     session.commit()
 
 
+SORT_QUESTION = "sort_message"
+QUESTION_GONE = "That question is no longer waiting, and nothing was sent. Send your message again."
+
+
+def _sort_question(question: dict) -> ConfirmOut:
+    team = DEPARTMENT_LABELS.get("account" if question["action"] else question["department"], "the team")
+    return ConfirmOut(tool=SORT_QUESTION, title=f"Send this to {team} as work?", details={},
+                      question=question["id"], message=question["message"])
+
+
+class Sorted(NamedTuple):
+    mode: str
+    finished: ChatOut | None  # nothing is left to generate: a flagged message, work, or a question to answer first
+    message: str              # what to answer: the message itself, or the one a "keep it private" was about
+    question: dict | None     # the question this message answered
+
+    def undo(self, subject: Subject, thread_id: str, key: bytes) -> None:
+        """The answer couldn't be carried out (too busy): the question waits again."""
+        if self.question is not None:
+            sortask.put(subject.id, thread_id, key, self.question)
+
+
 def _before_the_model(
     body: ChatIn, subject: Subject, key: bytes, session: Session, *, remember: bool = True
-) -> tuple[str, ChatOut | None]:
-    """Everything up to generating a private reply. Returns the mode, plus a finished answer
-    if nothing is left to generate: a flagged message, or work. remember=False (the WhatsApp bot,
+) -> Sorted:
+    """Everything up to generating a private reply. A message sorted as work isn't sent on: the person is asked
+    first (app/sortask.py), and their answer comes back through here. remember=False (the WhatsApp bot,
     whose conversation key isn't the person's) keeps it out of the app's chat list."""
+    answer, question = body.sort_as, None
+    if answer:
+        question = sortask.take(subject.id, body.thread_id, key, body.question or "")
+        if question is None:
+            raise HTTPException(status.HTTP_409_CONFLICT, QUESTION_GONE)
+    elif (answer := sortask.typed(body.message)):
+        question = sortask.take(subject.id, body.thread_id, key)
+    else:
+        sortask.drop(subject.id, body.thread_id)  # they moved on: that message goes nowhere
+    if question is not None:
+        if answer == "private":
+            tool_groups.set(None)  # the agent sorts the tools itself
+            return Sorted(question["mode"], None, question["message"], question)
+        finished = _send_as_work(body.thread_id, subject, key, session, question, remember=remember)
+        return Sorted(question["mode"], finished, question["message"], question)
+
     history = execution.private_history(subject, body.thread_id, key)[-WORK_CONTEXT_MESSAGES:]
     recent = history[-RECENT_MESSAGES:]
     said = [m for m in history if m["role"] == "user"][-guards.WORK_RECENT:]  # "for the office", two messages ago
@@ -242,39 +287,52 @@ def _before_the_model(
 
     if sorted_message.nsfw:
         guards.report_nsfw(session, subject.id, body.message)
-        return mode, ChatOut(
+        return Sorted(mode, ChatOut(
             thread_id=body.thread_id, reply="", mode=mode, outcome="flagged_nsfw",
             reason=f"{sorted_message.why}; reported to hr, admin",
-        )
+        ), body.message, None)
 
     if sorted_message.route == "work":
-        step(f"Passing this to {DEPARTMENT_LABELS.get(sorted_message.department or 'account', 'the team')}"
-             if not sorted_message.action else "Passing this to the accounts team")
-        result = handle_request(
-            session,
-            subject,
-            RMRequest(
-                message=body.message,
-                thread_id=_work_thread(session, subject.id, body.thread_id),
-                mode=mode,
-                department=sorted_message.department,
-                chat_thread=body.thread_id,
-                prechecked=True,
-                forward_kind=sorted_message.action,
-                context=_work_turns(history),
-            ),
-        )
-        reply = _work_reply(result)
-        made = list(dashboards.get() or []) if result.outcome == "ok" else []
-        execution.record_private(subject, body.thread_id, key, body.message, reply, result.department, made)
+        waiting = sortask.ask(subject.id, body.thread_id, key, message=body.message, mode=mode,
+                              department=sorted_message.department, action=sorted_message.action)
         if remember:
             _remember_thread(session, key, subject.id, body.thread_id, body.message)
-        return mode, ChatOut(
-            thread_id=body.thread_id, reply=reply, mode=mode, outcome=result.outcome, route="work",
-            department=result.department, approval_id=result.approval_id, task_id=result.task_id,
-            dashboards=made,
-        )
-    return mode, None
+        return Sorted(mode, ChatOut(thread_id=body.thread_id, reply="", mode=mode, outcome="confirm",
+                                    confirm=_sort_question(waiting)), body.message, None)
+    return Sorted(mode, None, body.message, None)
+
+
+def _send_as_work(thread_id: str, subject: Subject, key: bytes, session: Session, question: dict,
+                  *, remember: bool) -> ChatOut:
+    """The person said this message is work: it goes to the department (or the Accounts inbox)."""
+    message, mode, department = question["message"], question["mode"], question["department"]
+    step(f"Passing this to {DEPARTMENT_LABELS.get(department or 'account', 'the team')}"
+         if not question["action"] else "Passing this to the accounts team")
+    history = execution.private_history(subject, thread_id, key)[-WORK_CONTEXT_MESSAGES:]
+    result = handle_request(
+        session,
+        subject,
+        RMRequest(
+            message=message,
+            thread_id=_work_thread(session, subject.id, thread_id),
+            mode=mode,
+            department=department,
+            chat_thread=thread_id,
+            prechecked=True,
+            forward_kind=question["action"],
+            context=_work_turns(history),
+        ),
+    )
+    reply = _work_reply(result)
+    made = list(dashboards.get() or []) if result.outcome == "ok" else []
+    execution.record_private(subject, thread_id, key, message, reply, result.department, made)
+    if remember:
+        _remember_thread(session, key, subject.id, thread_id, message)
+    return ChatOut(
+        thread_id=thread_id, reply=reply, mode=mode, outcome=result.outcome, route="work",
+        department=result.department, approval_id=result.approval_id, task_id=result.task_id,
+        dashboards=made,
+    )
 
 
 @contextmanager
@@ -315,19 +373,21 @@ def _chat_now(body: ChatIn, subject: Subject, key: bytes, session: Session) -> C
     browser_request.set(handover)  # this request's context only
     made: list = []
     dashboards.set(made)
-    mode, finished = _before_the_model(body, subject, key, session)
-    if finished is not None:
-        return finished.model_copy(update={"browser": handover or None})
+    first = _before_the_model(body, subject, key, session)
+    mode, message = first.mode, first.message
+    if first.finished is not None:
+        return first.finished.model_copy(update={"browser": handover or None})
 
     context = attachments.context_for_thread(session, key, subject.id, body.thread_id)
     files = attachments.files_for_thread(session, key, subject.id, body.thread_id)
     release_connection(session)
     with _private_slot(subject) as free:
         if not free:
+            first.undo(subject, body.thread_id, key)
             raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, BUSY_MESSAGE)
-        reply = execution.run(subject, body.message, body.thread_id, mode, None, chat_key=key,
+        reply = execution.run(subject, message, body.thread_id, mode, None, chat_key=key,
                               attachments=context, files=files)
-    _remember_thread(session, key, subject.id, body.thread_id, body.message)
+    _remember_thread(session, key, subject.id, body.thread_id, message)
     return _private_reply(body.thread_id, mode, reply).model_copy(update={"browser": handover or None, "dashboards": made})
 
 
@@ -468,22 +528,24 @@ def chat_stream(
 
     def work(handover: dict, made: list, emit) -> dict:
         with Session(bind=bind) as own:
-            mode, finished = _before_the_model(body, subject, key, own)
+            first = _before_the_model(body, subject, key, own)
+        mode, message = first.mode, first.message
         emit("sorted", None)  # the response can start now
-        if finished is not None:
-            return {**finished.model_dump(), "browser": handover or None}
+        if first.finished is not None:
+            return {**first.finished.model_dump(), "browser": handover or None}
         with Session(bind=bind) as own:
-            _remember_thread(own, key, subject.id, body.thread_id, body.message)  # listed from now on
+            _remember_thread(own, key, subject.id, body.thread_id, message)  # listed from now on
             context = attachments.context_for_thread(own, key, subject.id, body.thread_id)
             files = attachments.files_for_thread(own, key, subject.id, body.thread_id)
         with _private_slot(subject) as free:
             if not free:
+                first.undo(subject, body.thread_id, key)
                 raise _Refused(BUSY_MESSAGE)
             token_sink.set(lambda text: emit("delta", text))
-            reply = execution.run(subject, body.message, body.thread_id, mode, None, chat_key=key,
+            reply = execution.run(subject, message, body.thread_id, mode, None, chat_key=key,
                                   attachments=context, files=files)
         with Session(bind=bind) as later:
-            _remember_thread(later, key, subject.id, body.thread_id, body.message)
+            _remember_thread(later, key, subject.id, body.thread_id, message)
         return {**_private_reply(body.thread_id, mode, reply).model_dump(), "browser": handover or None,
                 "dashboards": made}
 
@@ -491,7 +553,8 @@ def chat_stream(
     release_connection(session)
     from app.llm.client import token_sink
 
-    return _run_and_relay(subject, body.thread_id, body.message, "message", work, bind=bind)
+    return _run_and_relay(subject, body.thread_id, body.message, "confirm" if body.sort_as else "message", work,
+                          bind=bind)
 
 
 def _departments_of(subject: Subject) -> dict[str, str]:
@@ -627,7 +690,10 @@ def thread_pending(
     subject: Subject = Depends(current_subject),
     key: bytes = Depends(chat_key),
 ) -> ConfirmOut | None:
-    """The action this private chat is waiting for you to confirm, if any."""
+    """The action this private chat is waiting for you to confirm, or the "work or private?" question, if any."""
+    question = sortask.waiting(subject.id, thread_id, key)
+    if question is not None:
+        return _sort_question(question)
     pending = execution.private_pending(subject, thread_id, key)
     return confirm_out(pending) if pending else None
 

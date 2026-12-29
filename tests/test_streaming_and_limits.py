@@ -99,6 +99,13 @@ def _stream(api, message="hello", thread="t", **extra):
     )
 
 
+def _work_stream(api, message="hello"):
+    """A message sorted as work, then "Send as work": the second request's stream."""
+    asked = _events(_stream(api, message))[-1]["confirm"]
+    assert asked["tool"] == "sort_message"
+    return _stream(api, "", sort_as="work", question=asked["question"])
+
+
 def _sorted_as(monkeypatch, **verdict):
     monkeypatch.setattr(
         guards, "triage_verdict",
@@ -140,7 +147,7 @@ def test_agents_mode_streams_only_the_final_answer(api, monkeypatch):
 
 def test_work_arrives_whole_with_its_department(api, monkeypatch):
     _sorted_as(monkeypatch, route="work", department="logistics")
-    events = _events(_stream(api))
+    events = _events(_work_stream(api))
     assert [e["type"] for e in events] == ["step", "done"]
     assert events[0]["text"] == "Passing this to Logistics"
     assert (events[-1]["route"], events[-1]["department"]) == ("work", "logistics")
@@ -265,7 +272,7 @@ def test_busy_department_is_explained_in_the_chat(api, monkeypatch):
 
     monkeypatch.setattr(concurrency, "default_concurrency", lambda: Full())
     _sorted_as(monkeypatch, route="work", department="logistics")
-    done = _events(_stream(api))[-1]
+    done = _events(_work_stream(api))[-1]
     assert done["outcome"] == "denied_busy" and "Logistics is busy" in done["reply"]
 
 
@@ -438,7 +445,9 @@ def test_steps_reach_the_reader_while_the_work_is_still_running(api, monkeypatch
 
     monkeypatch.setattr(routes_chat, "handle_request", slow_work)
     _sorted_as(monkeypatch, route="work", department="logistics")
-    with api.client.stream("POST", "/v1/chat/stream", headers=ALICE, json={"message": "stock?", "thread_id": "t"}) as r:
+    asked = _events(_stream(api, "stock?"))[-1]["confirm"]
+    with api.client.stream("POST", "/v1/chat/stream", headers=ALICE, json={
+            "message": "", "thread_id": "t", "sort_as": "work", "question": asked["question"]}) as r:
         lines = r.iter_lines()
         for line in lines:
             if line.startswith("data: ") and "Checking inventory" in line:

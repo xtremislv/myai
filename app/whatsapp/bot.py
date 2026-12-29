@@ -60,6 +60,10 @@ IMAGE_ASK = "What's in this picture? If it shows products or gadgets, name each 
 ASK_BUTTON = "ask:"
 # Pay / Cancel under the final page of a personal purchase (owner, 2026-12-23): only that tap clicks Pay.
 PAY_BUTTON = "pay:"
+# "Send as work" / "Keep private" under a message sorted as work (app/sortask.py): nothing is sent before the tap.
+SORT_RE = re.compile(r"sort:([0-9a-f]{16}):([wp])")
+SORT_EXCERPT = 300
+HELD_SECONDS = 3600  # pictures wait for that answer in this process's memory only
 PAY_RE = re.compile(r"pay:([0-9a-f]{16}):([yn])")
 PAY_SECONDS = 15 * 60
 PAY_TEXT = 700  # longer details go in a message of their own above the buttons
@@ -221,11 +225,11 @@ def handle_message(message: dict, *, runner=None) -> None:
             return
         links.touch(session, link)
         cloud.mark_read(cfg, message["id"])
-        pay = button.startswith(PAY_BUTTON)
-        if button and not pay and not button.startswith(ASK_BUTTON):
+        pay, sort = button.startswith(PAY_BUTTON), SORT_RE.fullmatch(button)
+        if button and not pay and not sort and not button.startswith(ASK_BUTTON):
             _button(session, cfg, phone, user, button)
             return
-        if pay:
+        if pay or sort:
             user_id, thread = user.id, links.thread_id(link)
         else:
             got = _prepare(session, cfg, phone, link, user, message, text)
@@ -234,6 +238,10 @@ def handle_message(message: dict, *, runner=None) -> None:
             user_id, thread, text, heard, images, seen = got
     if pay:  # outside the database session: going on after Pay can take minutes
         answer_pay(cfg, user_id, thread, phone, button)
+        return
+    if sort:
+        answer(cfg, user_id, thread, phone, "", runner=runner,
+               sort=(sort.group(1), "work" if sort.group(2) == "w" else "private"))
         return
     answer(cfg, user_id, thread, phone, text.strip(), runner=runner, heard=heard, images=images, seen=seen)
 
@@ -681,23 +689,26 @@ def _command(session: Session, cfg: cloud.Config, phone: str, link, user: User, 
 
 
 def answer(cfg: cloud.Config, user_id: str, thread: str, phone: str, text: str, *, runner=None, heard: str = "",
-           images: list | None = None, seen: str = "") -> None:
+           images: list | None = None, seen: str = "", sort: tuple[str, str] | None = None) -> None:
     """Triage and run one message like the app's chat box does, then reply. `images`: pictures the model looks at
-    on this turn (a photo, or a video's frames); `seen`: the words spoken in that video. The WhatsApp context
+    on this turn (a photo, or a video's frames); `seen`: the words spoken in that video; `sort`: (question, "work" or
+    "private"), the tap that answers _ask_sort. The WhatsApp context
     (channel, dashboards, what show_person sent) is this turn's only: put back afterwards."""
     from app.orchestrator.context import channel, dashboards, shown_on_whatsapp
 
     tokens = [(var, var.set(value)) for var, value in ((channel, "whatsapp"), (dashboards, None),
                                                        (shown_on_whatsapp, []))]
     try:
-        _answer(cfg, user_id, thread, phone, text, runner=runner, heard=heard, images=images, seen=seen)
+        _answer(cfg, user_id, thread, phone, text, runner=runner, heard=heard, images=images, seen=seen, sort=sort)
     finally:
         for var, token in reversed(tokens):
             var.reset(token)
 
 
 def _answer(cfg: cloud.Config, user_id: str, thread: str, phone: str, text: str, *, runner=None, heard: str = "",
-           images: list | None = None, seen: str = "") -> None:
+           images: list | None = None, seen: str = "", sort: tuple[str, str] | None = None) -> None:
+    from fastapi import HTTPException
+
     from app import inflight
     from app.api import routes_chat
     from app.orchestrator import execution
@@ -718,12 +729,19 @@ def _answer(cfg: cloud.Config, user_id: str, thread: str, phone: str, text: str,
     ok = False
     try:
         with SessionLocal() as session:
-            mode, finished = routes_chat._before_the_model(
-                routes_chat.ChatIn(message=text, thread_id=thread), subject, key, session, remember=False)
-        mode = whatsapp_mode(mode, text)
+            first = routes_chat._before_the_model(
+                routes_chat.ChatIn(message=text, thread_id=thread, question=sort[0] if sort else None,
+                                   sort_as=sort[1] if sort else None), subject, key, session, remember=False)
+        text, finished = first.message, first.finished
+        if first.question is not None:  # their answer: the pictures sent with that message, if any
+            images, seen = _held_pictures(user_id, first.question["id"])
+        mode = whatsapp_mode(first.mode, text)
         if finished is None:
             with routes_chat._private_slot(subject) as free:
                 if not free:
+                    first.undo(subject, thread, key)
+                    if first.question is not None and images:
+                        _hold_pictures(user_id, first.question["id"], images, seen)
                     _send(cfg, phone, routes_chat.BUSY_MESSAGE)
                     ok = True
                     return
@@ -740,6 +758,10 @@ def _answer(cfg: cloud.Config, user_id: str, thread: str, phone: str, text: str,
         else:
             out = finished
         ok = True
+    except HTTPException as e:  # the question was answered already, or a new message replaced it
+        _send(cfg, phone, str(e.detail))
+        ok = True
+        return
     except Exception as e:  # noqa: BLE001 - the type only: the text could quote the message
         logger.error("whatsapp answer failed: %s", type(e).__name__)
         _send(cfg, phone, FAILED)
@@ -749,8 +771,45 @@ def _answer(cfg: cloud.Config, user_id: str, thread: str, phone: str, text: str,
     if _wants_pay(out):
         _ask_to_pay(cfg, user_id, thread, phone, out.confirm)
         return
+    if out.confirm is not None and out.confirm.tool == routes_chat.SORT_QUESTION:
+        if images:
+            _hold_pictures(user_id, out.confirm.question, images, seen)
+        _ask_sort(cfg, phone, out.confirm)
+        return
     note = f'_Heard: "{heard[:300]}{"…" if len(heard) > 300 else ""}"_' if heard else ""
     deliver(cfg, user_id, phone, _reply_text(out), list(out.dashboards or made), note=note)
+
+
+# ---- work or private? (app/sortask.py) ----
+def _ask_sort(cfg: cloud.Config, phone: str, confirm) -> None:
+    said = confirm.message if len(confirm.message) <= SORT_EXCERPT else confirm.message[:SORT_EXCERPT] + "…"
+    body = (f"*{confirm.title}*\n\n\"{said}\"\n\nAs work, the team can see it and it's kept in the work records. "
+            "Nothing has been sent yet. Tap one, or reply *work* or *private*.")
+    try:
+        cloud.send_buttons(cfg, phone, body, [(f"sort:{confirm.question}:w", "Send as work"),
+                                              (f"sort:{confirm.question}:p", "Keep private")])
+    except Exception as e:  # noqa: BLE001 - the type only; the typed answers work without the buttons
+        logger.warning("whatsapp sort question failed: %s %s", type(e).__name__, getattr(e, "code", ""))
+        _send(cfg, phone, body)
+
+
+_pictures: dict[str, tuple[str, float, list, str]] = {}  # person -> (question, until, pictures, words spoken)
+
+
+def _hold_pictures(user_id: str, question: str, images: list, seen: str) -> None:
+    now = time.monotonic()
+    with _memory_lock:
+        for who in [w for w, held in _pictures.items() if held[1] < now]:
+            del _pictures[who]
+        _pictures[user_id] = (question, now + HELD_SECONDS, images, seen)
+
+
+def _held_pictures(user_id: str, question: str) -> tuple[list | None, str]:
+    with _memory_lock:
+        held = _pictures.pop(user_id, None)
+    if held is None or held[0] != question or held[1] < time.monotonic():
+        return None, ""
+    return held[2], held[3]
 
 
 # Booking, ordering and buying on WhatsApp go to the single agent (owner, 2026-11-18): it has the WhatsApp

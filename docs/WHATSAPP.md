@@ -12,6 +12,9 @@ which breaks WhatsApp's terms and gets numbers banned). Code: `app/whatsapp/` an
   quotas, approvals, audit). Private questions use web research, product search, YouTube, weather, reminders, data
   analysis and dashboards. One conversation per person; `/reset` starts a new one. Commands: `/help`, `/reset`,
   `/page`, `/mute`, `/unmute`.
+- **Work or private? (owner, 2026-12-29):** a message sorted as work gets **Send as work** / **Keep private** buttons (or
+  reply "work" / "private") before anything leaves the conversation (`app/sortask.py`, `bot._ask_sort`). Pictures sent
+  with it wait in the gateway's memory for an hour.
 - **Long answers:** WhatsApp messages stop at 4,096 characters. Answers over 3,000 characters, tables and dashboards
   go to the person's **result page**: one secret link per person (`https://tw-ai.in/r/<token>`), its content replaced
   by each new result, kept 7 days. WhatsApp gets the opening of the answer plus the link. Anyone with the link can

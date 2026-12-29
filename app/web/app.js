@@ -1178,8 +1178,40 @@ async function chatView(thread, { reloadThreads, paint, open }) {
     return items.some((item) => !FINISHED.has(item.state));
   };
 
+  // A message sorted as work waits here: nothing leaves the private chat before the person says so.
+  const sortCard = (pending) => {
+    const error = errorBox();
+    const card = h("div", { class: "confirm card sort-question" });
+    const decide = (answer) => async () => {
+      if (state.running[thread]) return;
+      error.clear();
+      card.remove();
+      const run = {
+        kind: "confirm", thread, text: "", steps: [], streamed: "",
+        onRefused(err) {  // nothing happened (e.g. busy): offer the card again
+          run.ui.messages.append(card);
+          error.fail(err);
+        },
+      };
+      await runHere(run, "/v1/chat/stream",
+        { message: "", thread_id: thread, sort_as: answer, question: pending.question });
+    };
+    fill(card,
+      h("strong", null, pending.title),
+      h("p", { class: "small muted" }, "As work, the team can see it and it's kept in the work records. "
+        + "Kept private, it stays in this encrypted chat. Nothing has been sent yet."),
+      error,
+      h("div", { class: "row" },
+        h("button", { class: "primary", type: "button", onclick: decide("work") }, "Send as work"),
+        h("button", { type: "button", onclick: decide("private") }, "Keep private")),
+    );
+    messages.append(card);
+    toBottom();
+  };
+
   // The assistant asks before sending mail or deleting a file in a private chat.
   const confirmCard = (pending) => {
+    if (pending.tool === "sort_message") { sortCard(pending); return; }
     const error = errorBox();
     const card = h("div", { class: "confirm card" });
     // Going on after a confirmation can take minutes (a checkout): it runs and shows like a message.
@@ -1441,6 +1473,7 @@ async function chatView(thread, { reloadThreads, paint, open }) {
       error.clear();
       input.value = "";
       grow();
+      messages.querySelectorAll(".sort-question").forEach((card) => card.remove());  // they moved on
       // The chat is listed (Recent chats) as soon as the server has it, not only after the reply.
       setTimeout(() => { if (state.token) reloadThreads().catch(() => {}); }, 4000);
       await runHere({ kind: "message", thread, text, steps: [], streamed: "" }, "/v1/chat/stream",
@@ -1517,6 +1550,7 @@ async function chatView(thread, { reloadThreads, paint, open }) {
     history.forEach((m) => bubble(m.role, m.content, m.handled_by, m.dashboards));
     if (history.length) setEmpty(false);
     const pending = await api(`/v1/chat/threads/${encodeURIComponent(thread)}/pending`).catch(() => null);
+    if (pending && pending.tool === "sort_message") { setEmpty(false); bubble("user", pending.message); }
     if (pending) confirmCard(pending);
     await watchRequests();
   }

@@ -104,7 +104,11 @@ Outcomes: `ok`, `error`, `denied_auth` (403), `denied_quota` (429), `pending_app
 
 ### The chat box (`POST /v1/chat`)
 
-Each message is sorted by the AI. If it is unsure, the message stays private.
+Each message is sorted by the AI. If it is unsure, the message stays private. If it looks like work, you are asked
+first: **Send as work** or **Keep private** (in the app and on WhatsApp; you can also type "work" or "private").
+Until you answer, nothing is stored as work or seen by anyone. The question waits for a day; a new message replaces it.
+In the API that is `"outcome":"confirm"` with `confirm.tool` = `sort_message`; answer with the same endpoint and
+`{"message":"","thread_id":"…","sort_as":"work"|"private","question":"<confirm.question>"}`.
 
 - **Private** (questions, writing help, personal matters): everything in this section applies.
 - **Work** (using or changing company data or systems): it runs as a `/v1/request` in the department that
