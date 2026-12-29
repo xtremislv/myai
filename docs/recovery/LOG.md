@@ -145,3 +145,7 @@ field is subscribed), link the admin's number first (approval buttons go to link
   (`/var/backups/ai-platform/pre-shorts-scout-20261229.dump`, on this server only), gateway and scheduler restarted between scout
   rounds, migration 0015 applied. Checked: all services up, readyz ready, the website serves the new page, webhook 401 unsigned.
   Tests 1032 passed, 14 skipped, lint clean. No scout with method "shorts" exists yet; no round has run on the new code yet.
+- GitHub CI's test job had failed since `audit-fixes` was pushed: two of its tests wrote to the server's real work folder
+  (`/var/lib/ai-platform/work`), which works here as root but not on GitHub's machine. Every test now gets a `WORK_DIR` of
+  its own (`tests/conftest.py`). Tests only: nothing in the app changed, no restart needed.
+- The scout "TechWiser Instagram" (method "shorts", its preset) was created in Research and turned on by the owner's go-ahead.

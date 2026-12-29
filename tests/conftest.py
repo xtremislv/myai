@@ -26,8 +26,10 @@ from app.request_manager import concurrency, guards  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
-def fresh_settings():
-    """Some fixtures override secrets and leave the settings cache stale."""
+def fresh_settings(monkeypatch, tmp_path):
+    """Some fixtures override secrets and leave the settings cache stale. Work files go to the test's own folder, never
+    the server's (which CI can't even create)."""
+    monkeypatch.setenv("WORK_DIR", str(tmp_path / "work"))
     config.get_settings.cache_clear()
 
 
