@@ -3598,6 +3598,16 @@ function scoutFindings(scout, found, refresh, error) {
       (f.status === "kept" || f.status === "rejected") && h("button", { type: "button", class: "link", onclick: review(f, () => ({ status: "new" })) }, "Undo"),
     );
   };
+  // The scout works from YouTube Shorts; the same video's Instagram reel can only be found by a person.
+  const reelRow = (f) => {
+    const link = h("input", { class: "grow", type: "url", maxLength: 600, value: f.reel_url || "",
+      placeholder: "Paste the matching Instagram reel's link", "aria-label": `Instagram reel for ${f.name}` });
+    const look = `https://www.google.com/search?q=${encodeURIComponent(`site:instagram.com ${f.video_title || f.name}`)}`;
+    return h("div", { class: "row wrap review-row" },
+      link,
+      h("button", { type: "button", onclick: review(f, () => ({ reel_url: link.value })) }, f.reel_url ? "Change reel" : "Add reel"),
+      !f.reel_url && extLink(look, "Look for it"));
+  };
   const names = scout.settings.criteria.map((c) => c.name);
   return h("div", { class: "card" },
     h("div", { class: "row wrap scout-tabs" }, SCOUT_TABS.map(([id, label]) =>
@@ -3619,6 +3629,7 @@ function scoutFindings(scout, found, refresh, error) {
       h("div", { class: "small finding-links" },
         f.video_url ? h("span", null, mi("north_east"), extLink(f.video_url, f.video_title || "Reference video"), ` · ${views(f.video_views)}`)
           : h("span", { class: "muted" }, "No reference video"),
+        f.reel_url && h("span", null, mi("north_east"), extLink(f.reel_url, "Instagram reel")),
         f.product_url && h("span", null, mi("north_east"), extLink(f.product_url, "Product"), f.price ? ` · ${f.price}` : ""),
         f.found_at && h("span", { class: "muted" }, `found ${whenText(f.found_at)}`),
         f.inspired_by && h("span", null, mi("north_east"), extLink(f.inspired_by.url, `Idea from: ${f.inspired_by.label}`)),
@@ -3626,6 +3637,7 @@ function scoutFindings(scout, found, refresh, error) {
       h("div", { class: "scores" }, names.map((n) => h("span", { class: `pill mono${metOf(scout, f).includes(n) ? " good" : ""}` }, `${n} ${f.scores[n] ?? "-"}`))),
       f.why && h("details", null, h("summary", { class: "small" }, "Why"), h("p", { class: "small muted" }, f.why)),
       !scout.can_edit && f.review_note && h("p", { class: "small" }, `Reason: ${f.review_note}`),
+      scout.can_edit && scout.settings.method === "shorts" && (f.status === "new" || f.status === "kept") && reelRow(f),
       scout.can_edit && reviewRow(f),
     );
   }
@@ -3675,6 +3687,9 @@ function scoutSettings(scout, refresh, error) {
   const skipCovered = h("input", { type: "checkbox", checked: st.skip_covered ?? true });
   const ownChannels = h("input", { value: (st.own_channels || ["ours"]).join(", "), maxLength: 600, placeholder: "ours (TechWiser and GadgetWiser), or @handles" });
   const competitors = h("textarea", { rows: 3, maxLength: 2400, placeholder: "One per line: @handle, channel link or name" }, (st.competitor_channels || []).join("\n"));
+  const method = h("select", null,
+    h("option", { value: "search", selected: st.method !== "shorts" }, "Searching YouTube, Reddit, stores and the web"),
+    h("option", { value: "shorts", selected: st.method === "shorts" }, "Competitors' YouTube Shorts that worked"));
   const hitViews = num(st.hit_views ?? 1000000, 0, 10000000000, 100000);
   const hitAge = num(st.hit_age_days ?? 180, 0, 3650);
   const hitsPer = num(st.hits_per_round ?? 1, 0, 5);
@@ -3717,7 +3732,7 @@ function scoutSettings(scout, refresh, error) {
         criteria, pass_rule: rule.value, min_met: Number(minMet.value), threshold: Number(threshold.value), interval_minutes: Number(interval.value),
         per_round: Number(perRound.value), daily_lookups: Number(daily.value), ideas_per_round: Number(ideasPer.value),
         fresh_ideas: Number(fresh.value), require_video: video.checked, no_video_score: Number(noVideoScore.value), notify: notify.checked,
-        skip_covered: skipCovered.checked, own_channels: ownChannels.value.split(","), competitor_channels: competitors.value.split("\n"),
+        method: method.value, skip_covered: skipCovered.checked, own_channels: ownChannels.value.split(","), competitor_channels: competitors.value.split("\n"),
         hit_views: Number(hitViews.value), hit_age_days: Number(hitAge.value), hits_per_round: Number(hitsPer.value),
         sources: sources.filter(([, box]) => box.checked).map(([id]) => id), avoid: avoid.value,
         ideas: ideas.value.split("\n"), brief: brief.value, market: market.value, import_sites: importSites.value,
@@ -3762,6 +3777,10 @@ function scoutSettings(scout, refresh, error) {
     ),
     h("p", { class: "small muted" }, "Each judged product uses one YouTube search (100 of the 10,000 daily API units, "
       + "shared by all scouts and chat), so keep the scouts' lookups per day together under about 70."),
+    h("h3", null, "How it finds products"),
+    h("label", null, "Products come from", method),
+    h("p", { class: "small muted" }, "With YouTube Shorts, the scout goes through the competitor channels' Shorts that have the views and age set "
+      + "below, most viewed first, works out the product, finds it online and checks where it's sold. Search ideas are then not used."),
     h("h3", null, "Where and what to search"),
     h("div", { class: "row wrap" }, sources.map(([, box, label]) => h("label", { class: "check" }, box, label))),
     h("div", { class: "row wrap" },

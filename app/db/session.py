@@ -406,6 +406,8 @@ class ScoutFinding(Base):
     # Why a person kept or rejected it (optional). The scout's own model prompts read these, so it learns
     # the department's taste for this scout only (never another scout's notes).
     review_note: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # The same video as an Instagram reel, added by a person (scouts with method "shorts" ask for it).
+    reel_url: Mapped[str] = mapped_column(String(300), default="", server_default="")
 
 
 class ScoutMute(Base):
@@ -428,6 +430,7 @@ class ChannelVideo(Base):
     description: Mapped[str] = mapped_column(Text, default="")
     published_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     views: Mapped[int] = mapped_column(BigInteger, default=0)
+    seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)  # length; 0 = unknown, None = not read yet
     synced_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

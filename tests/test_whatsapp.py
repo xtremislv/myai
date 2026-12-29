@@ -896,3 +896,14 @@ def test_keep_private_on_whatsapp_runs_it_privately_with_its_pictures(db, sent, 
     assert not ran
     bot.handle_message(_msg("private", mid="wamid.s5") if typed else _button_msg(private, "wamid.s5"), runner=runner)
     assert ran == [("what is this rash", ["PIC"])] and _texts(sent)[-1] == "Privately."
+
+
+def test_a_scout_reel_message_never_reaches_the_chat(db, sent, monkeypatch):
+    from app.whatsapp import scouts as wa_scouts
+
+    _link(db)
+    taken, ran = [], []
+    monkeypatch.setattr(wa_scouts, "handle", lambda user, link, words, say: (taken.append((user, link, words)), say("Added."))[0] is None)
+    link = "https://www.instagram.com/reel/ABCDEFG/"
+    bot.handle_message(_msg(f"scout {link} Flip Lamp", mid="wamid.r1"), runner=lambda *a, **k: ran.append(a) or "x")
+    assert taken == [("u1", link, "Flip Lamp")] and _texts(sent)[-1] == "Added." and not ran

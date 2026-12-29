@@ -102,6 +102,18 @@ Response: `{"outcome":"ok","department":"logistics","reply":"…"}`.
 Outcomes: `ok`, `error`, `denied_auth` (403), `denied_quota` (429), `pending_approval` (`approval_id`),
 `forwarded` (order/bill/service → `task_id` in the accounts inbox), `flagged_nsfw` (`report_id`).
 
+### Scouts from YouTube Shorts
+
+A scout can find products by searching, or from competitors' **YouTube Shorts** (Scouts > Settings > How it finds products).
+It goes through the competitor channels' Shorts over the views and age you set (a million views and 180 days to start
+with), most viewed first and each once, works out the product from the title, description and top comments, finds it
+online and keeps it if it is available in India. A Short whose text doesn't give the product away is skipped and named
+in the round's notes.
+
+The scout can't open Instagram, so each find asks for the **matching Instagram reel**: paste its link on the find, or send
+the WhatsApp bot `scout <reel link> <product name>`. If the product isn't one of the finds yet, the bot looks it up and
+answers whether it is available in India (up to 30 a day); put the reel's caption or the product's name after the link.
+
 ### The chat box (`POST /v1/chat`)
 
 Each message is sorted by the AI. If it is unsure, the message stays private. If it looks like work, you are asked

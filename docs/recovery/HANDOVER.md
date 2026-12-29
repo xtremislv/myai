@@ -15,7 +15,7 @@ Read this first after the 2026-12-17 rebuild. Then `docs/recovery/LOG.md` (what 
   its password and recovery code. Never write them anywhere.
 - Tests: 899 passed, 13 skipped. Lint clean. GitHub CI green again since 2026-12-18 (tests no longer touch the
   real database).
-- Scouts: TechWiser Instagram runs every 40 min; a round with no YouTube key or no video lookups left is skipped.
+- Scouts: "GadgetWiser Scout" (called "TechWiser Instagram" until 2026-12-29) runs every 40 min; a round with no YouTube key or no video lookups left is skipped.
 
 ## Since 2026-12-23
 - Live checkout is branch **`audit-fixes`** (since 2026-12-29), built on `gadget-ratings` (2026-12-24; = `payments` + the `gadget_ratings` tool: the team's Gadget
@@ -26,6 +26,10 @@ Read this first after the 2026-12-17 rebuild. Then `docs/recovery/LOG.md` (what 
   Chromium when a page fails there: `docs/OBSCURA.md`. Off switch: `BROWSER_ENGINE=chromium` in `.env` + restart.
 - WhatsApp notifications fail with Meta error 132001 since 2026-12-20 (template not found): item 2 below is urgent.
 
+- Branch **`shorts-scout`** (2026-12-29, not live yet): scouts from competitors' YouTube Shorts (1M+ views, older than 180
+  days) to products available in India, with the matching Instagram reel added by a person (page or WhatsApp). To go live:
+  check it out in `/root/myai`, restart the gateway and the scheduler (migration 0015 runs by itself: two new columns), then
+  make the scout "TechWiser Instagram" in Research from its preset. To go back: `alembic downgrade 0014` first.
 - Branch **`audit-fixes`** (live since 2026-12-29 14:53): fixes for an audit of 15 security findings and 33 bugs (LOG
   2026-12-29). To go back: check out `gadget-ratings` in `/root/myai` and restart the gateway and the scheduler (not during a scout
   round). No migration, no new packages. Includes "Send as work / Keep private" before

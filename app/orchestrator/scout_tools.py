@@ -111,6 +111,8 @@ def scout_info(state: dict[str, Any], scout: str = "") -> str:
             f"Scout: {row.name} ({'searching now' if row.running_since else 'active' if row.enabled else 'paused'})",
             f"Brief: {st['brief'] or '(none)'}",
             f"Market: {st['market'] or 'anywhere'}; import sites: {', '.join(st['import_sites']) or 'none'}",
+            "Finds products from: " + ("competitors' YouTube Shorts that worked (method \"shorts\")" if st["method"] == "shorts"
+                                       else "searches (method \"search\")"),
             f"Pass rule: {_rule(st)}",
             f"Budget: {_budget(st)}",
             f"Reference video: {video}",
@@ -173,6 +175,7 @@ def scout_findings(state: dict[str, Any], scout: str = "", status: str = "found"
             f"{i}. {f.name} [{f.status}] score {f.total:.1f}/10" + (f", {f.price}" if f.price else ", no price")
             + f"\n   Meets: {', '.join(hits) or 'none'}"
             + (f"\n   Video: {f.video_url} ({f.video_views:,} views)" if f.video_url else "\n   No reference video")
+            + (f"\n   Instagram reel: {f.reel_url}" if f.reel_url else "")
             + (f"\n   Product: {f.product_url}" if f.product_url else "")
             + (f"\n   {' '.join((f.summary or '').split())[:400]}" if f.summary else "")
             + (f"\n   Not kept because: {f.why.split('Not kept:')[-1].strip()[:300]}" if "Not kept:" in (f.why or "") else "")

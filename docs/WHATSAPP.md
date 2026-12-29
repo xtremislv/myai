@@ -15,6 +15,10 @@ which breaks WhatsApp's terms and gets numbers banned). Code: `app/whatsapp/` an
 - **Work or private? (owner, 2026-12-29):** a message sorted as work gets **Send as work** / **Keep private** buttons (or
   reply "work" / "private") before anything leaves the conversation (`app/sortask.py`, `bot._ask_sort`). Pictures sent
   with it wait in the gateway's memory for an hour.
+- **Reels for a scout (owner, 2026-12-29):** `scout <Instagram reel link> <product or caption>` adds the reel to a find of the
+  department's Shorts scout, or looks the product up and judges it (`app/whatsapp/scouts.py`). Members who may change
+  the scout only; for anyone else it is an ordinary message. The word "scout" is the go-ahead, so no work-or-private
+  question. Instagram itself is never opened.
 - **Long answers:** WhatsApp messages stop at 4,096 characters. Answers over 3,000 characters, tables and dashboards
   go to the person's **result page**: one secret link per person (`https://tw-ai.in/r/<token>`), its content replaced
   by each new result, kept 7 days. WhatsApp gets the opening of the answer plus the link. Anyone with the link can

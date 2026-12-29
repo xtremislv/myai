@@ -391,7 +391,7 @@ def test_a_review_can_say_why_and_lands_in_the_file(client, db, files):
     [key] = [k for k in files if k.startswith("shared/researcher/Scout/")]
     ws = load_workbook(io.BytesIO(files[key]))["Below threshold"]
     header = [c.value for c in ws[1]]
-    assert header[-1] == "Review note" and list(ws.iter_rows(min_row=2, values_only=True))[0][-1] == "actually fine"
+    assert header[-2] == "Review note" and list(ws.iter_rows(min_row=2, values_only=True))[0][-2] == "actually fine"
 
 
 def test_a_score_labelled_with_extra_words_still_counts():
@@ -545,3 +545,15 @@ def test_india_evidence_includes_marketplace_listings_when_the_scout_has_them():
     text = scouts.evidence_for("Flip Lamp", st, tools)
     assert "== Indian marketplaces (Amazon.in, Flipkart, Reliance Digital) ==\namazon.in listings for Flip Lamp" in text
     assert "marketplaces" not in scouts.evidence_for("Flip Lamp", {**st, "market": "USA"}, tools)
+
+
+def test_a_finds_instagram_reel_is_added_on_the_page(client, db, files):
+    r1 = _as("r1", ["researcher"])
+    sc = client.post("/v1/scouts", json={"name": "S", "department": "researcher"}, headers=r1).json()
+    scouts.run_now(db, sc["id"], fake_tools({"Lumi Lamp Speaker": HIGH}))
+    find = client.get(f"/v1/scouts/{sc['id']}/findings", headers=r1).json()[0]
+    url = f"/v1/scouts/{sc['id']}/findings/{find['id']}"
+    got = client.patch(url, json={"reel_url": "https://instagram.com/reel/ABCDEFG/?x=1"}, headers=r1).json()
+    assert got["reel_url"] == "https://www.instagram.com/reel/ABCDEFG/" and got["status"] == find["status"]
+    assert client.patch(url, json={"reel_url": "https://evil.example/reel/ABCDEFG/"}, headers=r1).status_code == 422
+    assert client.patch(url, json={"reel_url": ""}, headers=r1).json()["reel_url"] == ""

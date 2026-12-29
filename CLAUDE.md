@@ -158,6 +158,10 @@ approvals, NSFW + order-forwarding guards), and OpenTelemetry → Prometheus/Lok
   `connector._mailbox_arg` and searches through `_quote`/`_search`: control characters never reach a command line.
   `/metrics` listens on `METRICS_HOST` (127.0.0.1). `/v1/*` answers default to `Cache-Control: no-store`.
   JWTs use HS256/384/512 only. Chat messages are capped at `routes_chat.MAX_MESSAGE_CHARS`.
+- Instagram (owner, 2026-12-29): never signed in to or scraped by the server, and the owner doesn't want its API for now
+  (an unused version is on branch `instagram-scout`). Scouts with `method: "shorts"` (`scout._shorts_round`) work from
+  competitors' YouTube Shorts and ask people for the matching reel (`ScoutFinding.reel_url`; `app/whatsapp/scouts.py`).
+  Videos already looked at are the `queries` of the scout's rounds.
 - Audit 2026-12-29 rules: log a failure in someone's work with `observability.where(e)`, never `logger.exception` or
   `exc_info=True` (messages quote content). A new tool that can return private data goes in `PRIVATE_DATA_TOOLS`; one
   that returns strangers' text in `OUTSIDE_TOOLS`. A department task's `result` is for its members only. Compare sites

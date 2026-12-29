@@ -27,10 +27,12 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app import sortask
 from app.acl.models import Subject
 from app.db.session import SessionLocal, User
 from app.whatsapp import cloud, links
 from app.whatsapp import format as fmt
+from app.whatsapp import scouts as wa_scouts
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +46,8 @@ STRANGER_SECONDS = 6 * 3600
 
 HELP = ("This is TW-ai, the company assistant. Ask anything: research, products and prices, reminders, "
         "work requests for your departments.\n\n"
-        "Commands:\n/reset - start a new conversation\n/page - the link to your result page\n"
+        "Commands:\n/reset - start a new conversation\n"
+        "scout <Instagram reel link> <product> - add a reel to a scout's find (Research team)\n/page - the link to your result page\n"
         "/mute - stop notifications here\n/unmute - turn them back on\n/help - this message\n\n"
         "You can read and summarize your mail here; sending mail, your own files and saved details stay in the app.")
 NOT_LINKED = ("This number isn't linked to a TW-ai account. Sign in to TW-ai, open Settings > WhatsApp, "
@@ -242,6 +245,10 @@ def handle_message(message: dict, *, runner=None) -> None:
     if sort:
         answer(cfg, user_id, thread, phone, "", runner=runner,
                sort=(sort.group(1), "work" if sort.group(2) == "w" else "private"))
+        return
+    if message.get("type") == "text" and (reel := wa_scouts.parse(text)) and wa_scouts.handle(
+            user_id, *reel, lambda reply: _send(cfg, phone, reply)):
+        sortask.drop(user_id, thread)
         return
     answer(cfg, user_id, thread, phone, text.strip(), runner=runner, heard=heard, images=images, seen=seen)
 

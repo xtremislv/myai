@@ -84,6 +84,7 @@ class FindingOut(BaseModel):
     found_at: dt.datetime | None
     reviewed_by: str
     review_note: str = ""
+    reel_url: str = ""  # the same video on Instagram, added by a person
     inspired_by: dict[str, str] | None = None  # the competitor video a find came from: label, url
 
 
@@ -226,13 +227,15 @@ def _finding(f: ScoutFinding) -> FindingOut:
     return FindingOut(id=f.id, name=f.name, summary=f.summary, why=f.why, scores=dict(f.scores or {}), total=f.total,
                       status=f.status, video_url=f.video_url, video_title=f.video_title, video_views=f.video_views,
                       product_url=f.product_url, price=f.price, found_at=f.found_at, reviewed_by=f.reviewed_by,
-                      review_note=f.review_note or "", inspired_by=scouts.inspired_by(f.source or ""))
+                      review_note=f.review_note or "", reel_url=f.reel_url or "", inspired_by=scouts.inspired_by(f.source or ""))
 
 
 class Review(BaseModel):
     status: Literal["new", "kept", "rejected"] | None = None
     # Optional: why it was kept or rejected. This scout's model reads these to learn the team's taste.
     note: str | None = Field(default=None, max_length=1000)
+    # The matching Instagram reel's link; "" takes it off again.
+    reel_url: str | None = Field(default=None, max_length=600)
 
 
 @router.patch("/{scout_id}/findings/{finding_id}", response_model=FindingOut)
@@ -244,12 +247,17 @@ def review(scout_id: str, finding_id: str, body: Review, subject: Subject = Depe
     f = session.get(ScoutFinding, finding_id)
     if f is None or f.scout_id != scout_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no such finding")
-    if body.status is None and body.note is None:
+    if body.status is None and body.note is None and body.reel_url is None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "nothing to change")
     if body.status is not None:
         f.status = body.status
     if body.note is not None:
         f.review_note = " ".join(body.note.split())
+    if body.reel_url is not None:
+        link = scouts.reel_link(body.reel_url)
+        if body.reel_url.strip() and not link:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "that isn't a link to an Instagram reel or post")
+        f.reel_url = link
     f.reviewed_by = subject.id
     session.commit()
     return _finding(f)

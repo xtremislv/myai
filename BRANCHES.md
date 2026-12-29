@@ -34,6 +34,8 @@ fast-forward as long as nothing new lands on `server-native-setup` first.
 | `payments` | `whatsapp-otp` @ 5952eb1 | Paying: secure card form (app and WhatsApp link), frames, Pay / Cancel on WhatsApp, UPI QR, company cards approved by Accounts | Live 2026-12-23 |
 | `gadget-ratings` | `payments` @ 0c6b8f0 | Tool `gadget_ratings`: the team's Gadget Rating catalogue and scores, read-only | Live from 2026-12-24 to 2026-12-29 |
 | `audit-fixes` | `gadget-ratings` @ 8e808d0 | Fixes for the audit of 2026-12-29 (`tests/test_audit_fixes.py`, `docs/recovery/LOG.md`) | **Live checkout since 2026-12-29** |
+| `shorts-scout` | `audit-fixes` @ 96f9d4b | Scouts from competitors' YouTube Shorts that ask for the matching Instagram reel; competitor fix | Pushed 2026-12-29, **not live yet** |
+| `instagram-scout` | `audit-fixes` @ 96f9d4b | The same through Meta's Instagram API; the owner doesn't want the API for now | Parked, not for merging |
 | `whatsapp-bot` | `claude-api-migration` @ cdcd0e6 | The assistant on WhatsApp (Cloud API): `docs/WHATSAPP.md` | New 2026-11-17 |
 
 ## `whatsapp-bot` (2026-11-17): what changed

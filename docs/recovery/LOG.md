@@ -133,3 +133,11 @@ field is subscribed), link the admin's number first (approval buttons go to link
 - Two tests failed near a month's end (budget projection): they now run on a fixed date.
 - Checked: full suite, Postgres tests on a throwaway Postgres, races (vault key, WhatsApp files, card carry-on, slots)
   with 8 threads on real Postgres and Redis. Not tried: a real payment page, WhatsApp delivery, the live site.
+- 15:10 The owner had the scout "TechWiser Instagram" renamed to "GadgetWiser Scout" (name only: settings, finds and
+  schedule kept; its file is now `Scout/GadgetWiser Scout.xlsx`, the old file is left in place).
+- Branch `shorts-scout` (not live yet): scouts with method "shorts". The owner first wanted Instagram read with a signed-in
+  browser (declined: against Instagram's terms), doesn't want Meta's API for now, and chose Shorts plus asking for the reel.
+  483 Shorts of Beebom (328) and Sillycorns (155) fit the rule. Tried on 8 real Shorts without saving: 4 without a product
+  skipped, one judged to the end (about 20 s of searching per product).
+- Found on the way: "@beebomco, @SillycornsMedia" on one line was remembered as Sillycorns alone, so the scout lost
+  Beebom after 2026-12-18. Fixed in the same branch (`coverage.resolve`, `scout.clean_settings`).

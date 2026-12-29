@@ -50,7 +50,9 @@ def resolve(session: Session, refs: list[str], key: str) -> list[str]:
     """Channel ids for references ('ours', @handle, link, id, name), looked up once and remembered."""
     from app.browsing import youtube
 
-    known = {r.lower(): row.channel_id for row in session.query(ChannelSync) for r in (row.refs or [])}
+    # A reference is remembered only when it means one channel: "@a, @b" was once kept for both, and then found only the
+    # last (2026-12-18: a scout silently lost a competitor).
+    known = {r.lower(): row.channel_id for row in session.query(ChannelSync) for r in (row.refs or []) if "," not in r}
     out: list[str] = []
     for ref in refs:
         ref = " ".join(str(ref).split())
@@ -65,7 +67,7 @@ def resolve(session: Session, refs: list[str], key: str) -> list[str]:
                 continue
             for cid in ids:
                 row = session.get(ChannelSync, cid) or ChannelSync(channel_id=cid, title="", refs=[], videos=0)
-                if ref.lower() not in [r.lower() for r in row.refs or []] and ref.lower() not in ("ours", "our"):
+                if len(ids) == 1 and ref.lower() not in [r.lower() for r in row.refs or []] and ref.lower() not in ("ours", "our"):
                     row.refs = [*(row.refs or []), ref][:10]
                 session.add(row)
             session.commit()
@@ -79,7 +81,9 @@ def sync(session: Session, channel_id: str, key: str, force: bool = False) -> in
 
     row = session.get(ChannelSync, channel_id) or ChannelSync(channel_id=channel_id, title="", refs=[], videos=0)
     now = _now()
-    if not force and row.synced_at and now - _aware(row.synced_at) < SYNC_EVERY:
+    unread = session.query(ChannelVideo.id).filter(ChannelVideo.channel_id == channel_id,
+                                                   ChannelVideo.seconds.is_(None)).first() is not None
+    if not force and not unread and row.synced_at and now - _aware(row.synced_at) < SYNC_EVERY:
         return 0
     found = youtube.channels([channel_id], key)
     if not found:
@@ -95,13 +99,19 @@ def sync(session: Session, channel_id: str, key: str, force: bool = False) -> in
         new_ids += fresh
         if not page or (have and len(fresh) < len(ids)):  # reached what we already have
             break
-    refresh = not row.stats_at or now - _aware(row.stats_at) >= STATS_EVERY
+    refresh = unread or not row.stats_at or now - _aware(row.stats_at) >= STATS_EVERY
     ids = new_ids + (sorted(have) if refresh else [])
-    for v in youtube._videos(ids, key):
+    videos = youtube._videos(ids, key)
+    gone = set(ids) - {v.id for v in videos}  # deleted or private since: their length stays unknown
+    for old in session.query(ChannelVideo).filter(ChannelVideo.channel_id == channel_id, ChannelVideo.seconds.is_(None)):
+        if old.id in gone:
+            old.seconds = 0
+    for v in videos:
         video = session.get(ChannelVideo, v.id) or ChannelVideo(id=v.id, channel_id=channel_id)
         video.title = v.title[:300]
         video.description = (v.description or "")[:2000]
         video.views = v.views or 0
+        video.seconds = v.seconds
         try:
             video.published_at = dt.datetime.fromisoformat(v.published).replace(tzinfo=dt.timezone.utc)
         except ValueError:
@@ -158,14 +168,20 @@ def as_dict(v: ChannelVideo, channel: str = "") -> dict:
             "url": f"https://www.youtube.com/watch?v={v.id}"}
 
 
-def hits(session: Session, channel_ids: list[str], min_views: int, min_age_days: int) -> list[ChannelVideo]:
-    """Competitor videos that worked: at least `min_views` and older than `min_age_days`, most viewed first."""
+def hits(session: Session, channel_ids: list[str], min_views: int, min_age_days: int, *,
+         shorts: bool = False) -> list[ChannelVideo]:
+    """Competitor videos (shorts=True: only Shorts) that worked: at least `min_views` and older than `min_age_days`,
+    most viewed first."""
+    from app.browsing.youtube import SHORT_SECONDS
+
     if not channel_ids:
         return []
     before = _now() - dt.timedelta(days=min_age_days)
-    return (session.query(ChannelVideo).filter(ChannelVideo.channel_id.in_(channel_ids),
-                                               ChannelVideo.views >= min_views, ChannelVideo.published_at <= before)
-            .order_by(ChannelVideo.views.desc()).all())
+    q = session.query(ChannelVideo).filter(ChannelVideo.channel_id.in_(channel_ids),
+                                           ChannelVideo.views >= min_views, ChannelVideo.published_at <= before)
+    if shorts:
+        q = q.filter(ChannelVideo.seconds.between(1, SHORT_SECONDS))
+    return q.order_by(ChannelVideo.views.desc()).all()
 
 
 def channel_names(session: Session, channel_ids: list[str]) -> dict[str, str]:

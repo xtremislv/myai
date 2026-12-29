@@ -29,6 +29,9 @@ _lock = threading.Lock()
 ORDERS = {"relevance", "date", "viewCount", "rating"}
 
 
+SHORT_SECONDS = 180  # a Short lasts at most three minutes
+
+
 class YouTubeError(RuntimeError):
     pass
 
@@ -51,8 +54,12 @@ class Video:
         return f"https://www.youtube.com/watch?v={self.id}"
 
     @property
+    def seconds(self) -> int:
+        return _seconds(self.duration)
+
+    @property
     def short(self) -> bool:
-        return _seconds(self.duration) <= 180 and bool(self.duration)
+        return self.seconds <= SHORT_SECONDS and bool(self.duration)
 
 
 @dataclass

@@ -43,7 +43,7 @@ def test_sync_reads_new_uploads_until_a_known_one_and_refreshes_views_weekly(db,
 
     monkeypatch.setattr(youtube, "_videos", videos)
     with db() as s:
-        s.add(ChannelVideo(id="o1", channel_id="UCx", title="old", description="", views=1, published_at=NOW))
+        s.add(ChannelVideo(id="o1", channel_id="UCx", title="old", description="", views=1, seconds=30, published_at=NOW))
         s.add(ChannelSync(channel_id="UCx", title="", refs=[], videos=1, stats_at=NOW))
         s.commit()
         assert coverage.sync(s, "UCx", "k") == 2
