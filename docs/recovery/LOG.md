@@ -149,3 +149,4 @@ field is subscribed), link the admin's number first (approval buttons go to link
   (`/var/lib/ai-platform/work`), which works here as root but not on GitHub's machine. Every test now gets a `WORK_DIR` of
   its own (`tests/conftest.py`). Tests only: nothing in the app changed, no restart needed.
 - The scout "TechWiser Instagram" (method "shorts", its preset) was created in Research and turned on by the owner's go-ahead.
+- 16:33 Prepaid credit tracking turned on with the balance the owner gave (alerts to the admins at $10 and $5 left).

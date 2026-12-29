@@ -77,7 +77,7 @@ Full guide: `docs/WHATSAPP.md`.
 4. ~~Android signing key~~: the Android app is **shelved** (owner, 2026-12-18): phones use WhatsApp and the website. Nothing is published, so the website offers no download; the code stays. Don't publish, sign or generate a key unless the owner revives it.
 5. Backups (**owner decided 2026-12-18: set up once everything else is done, when the owner says so**). Destination: the **owner's laptop**, as a physical copy, over SSH: the nightly backup (`/var/backups/ai-platform/*.tar`: database dump incl. the vault, MinIO files) **and** `.env` (+ `/root/.cloudflared/`). Plan: the laptop pulls (it is behind NAT; it already reaches the server by SSH), with a key limited to the backup folder; `.env` copied encrypted (gpg passphrase only the owner knows) and kept apart from the database copies; laptop disk encryption on; test a restore. Ask the laptop's OS first.: both an off-server copy of `.env` (`VAULT_MASTER_KEY` unlocks the vault) and off-server database backups via `BACKUP_DEST` (rclone crypt remote). Until then nightly backups stay on this server. Also ask the
    owner to keep a copy of `.env` off the server: losing it is why the old data can't be read.
-6. Prepaid credit tracking: `.venv/bin/python -m scripts.llm_credit set <USD from the Console>`.
+6. ~~Prepaid credit tracking~~ on since 2026-12-29. After each top-up: `.venv/bin/python -m scripts.llm_credit set <USD from the Console>`.
 7. Optional: `search/tavily` or `search/serper` (Credentials page); Microsoft sign-in (`MICROSOFT_OAUTH_CLIENT_ID` in `.env`).
    Google sign-in and YouTube are done (2026-12-18, `.env`).
 8. Optional cleanup: Docker was installed during the first wrong attempt and is unused (no containers or
